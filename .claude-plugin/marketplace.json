@@ -1,0 +1,16 @@
+{
+  "name": "india-trader-marketplace",
+  "owner": {
+    "name": "Ashwin"
+  },
+  "metadata": {
+    "description": "India Trader AI plugins for NSE, BSE and F&O trading analysis"
+  },
+  "plugins": [
+    {
+      "name": "india-trader-ai",
+      "source": "./",
+      "description": "Indian stock market scanner, news, options analysis, risk planner and trading simulator"
+    }
+  ]
+}
