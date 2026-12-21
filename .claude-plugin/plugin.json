@@ -1,0 +1,9 @@
+{
+  "name": "india-trader-ai",
+  "version": "1.0.0",
+  "description": "India Trader AI for NSE, BSE, Nifty and options analysis",
+  "author": {
+    "name": "Ashwin"
+  },
+  "license": "MIT"
+}
