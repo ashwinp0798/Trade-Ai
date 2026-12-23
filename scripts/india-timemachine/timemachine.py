@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Time Machine for Indian index/stock option BUYS.
+
+Takes a plan (contract, entry premium, stop, target), rebuilds the rest of the session
+10,000 times by drawing 5-minute returns of the underlying from its own recent bars at the
+same time of day, reprices the option with Black-Scholes at every bar (time decay included),
+and reports the odds of target first, stop first, or neither by your flat-by time. It also
+replays every past session's actual path the same way. A simulation, not a prediction.
+Standard library only. Never places an order."""
+import argparse
+import math
+import os
+import random
+import sys
+from datetime import datetime, timedelta, time as dtime
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "india-common"))
+from inlib import (IST, rules_banner, bs_price, config, implied_vol, instrument, jload, mean, now_ist,  # noqa: E402
+                   parse_hhmm, percentile, years_to, yahoo_bars)
+
+BAR_MIN = 5
+
+
+def slot_key(t):
+    return t.strftime("%H:%M")
+
+
+def returns_by_slot(bars):
+    """{ 'HH:MM': {date: log-return of that 5-min bar} }. First bar of a day = open to close."""
+    days = {}
+    for b in bars:
+        days.setdefault(b["t"].date(), []).append(b)
+    out = {}
+    for d, bs in days.items():
+        bs.sort(key=lambda x: x["t"])
+        prev = None
+        for b in bs:
+            base = b["o"] if prev is None else prev
+            if base > 0 and b["c"] > 0:
+                out.setdefault(slot_key(b["t"]), {})[d] = math.log(b["c"] / base)
+            prev = b["c"]
+    return out
+
+
+def synthetic_returns(vol_annual, days=60, seed=7):
+    """Fallback when no bars are available: normal returns at the given annual vol."""
+    rng = random.Random(seed)
+    sd = vol_annual * math.sqrt(1.0 / (252 * 75))
+    out = {}
+    t = datetime(2026, 1, 1, 9, 15)
+    while t.time() < dtime(15, 30):
+        out[slot_key(t)] = {i: rng.gauss(0, sd) for i in range(days)}
+        t += timedelta(minutes=BAR_MIN)
+    return out
+
+
+def slots_between(start_dt, end_time):
+    """5-minute bar start times from the first bar at/after start_dt up to end_time (exclusive)."""
+    m = start_dt.hour * 60 + start_dt.minute
+    m = ((m + BAR_MIN - 1) // BAR_MIN) * BAR_MIN
+    end = end_time.hour * 60 + end_time.minute
+    return [m2 for m2 in range(m, end, BAR_MIN)]
+
+
+def run_path(rets, slots, now, p):
+    """Walk one path of per-slot log-returns. Returns (outcome, exit_premium, bars_held)."""
+    S = p["spot"]
+    prem = p["entry"]
+    for i, (m, r) in enumerate(zip(slots, rets)):
+        S *= math.exp(r)
+        t = now.replace(hour=m // 60, minute=m % 60, second=0, microsecond=0) + timedelta(minutes=BAR_MIN)
+        T = years_to(p["expiry"], t)
+        prem = bs_price(S, p["strike"], T, p["rate"], 0.0, p["iv"], p["kind"])
+        if prem <= p["stop"]:
+            return "stop", prem, i + 1
+        if prem >= p["target"]:
+            return "target", prem, i + 1
+    return "flat", prem, len(slots)
+
+
+def summarize(results, p, lot):
+    n = len(results)
+    cnt = {"target": 0, "stop": 0, "flat": 0}
+    pnl, rs = [], []
+    risk_u = p["entry"] - p["stop"]
+    for o, prem, _ in results:
+        cnt[o] += 1
+        d = prem - p["entry"]
+        pnl.append(d * lot)
+        rs.append(d / risk_u)
+    return {"n": n, "p_target": cnt["target"] / n, "p_stop": cnt["stop"] / n, "p_flat": cnt["flat"] / n,
+            "mean_pnl_lot": mean(pnl), "mean_R": mean(rs),
+            "p10": percentile(pnl, 10), "p50": percentile(pnl, 50), "p90": percentile(pnl, 90),
+            "flat_mean_pnl": mean([(prem - p["entry"]) * lot for o, prem, _ in results if o == "flat"]) if cnt["flat"] else 0.0}
+
+
+def monte_carlo(pool, slots, now, p, sims, seed):
+    rng = random.Random(seed)
+    cols = []
+    for m in slots:
+        vals = list(pool.get("%02d:%02d" % (m // 60, m % 60), {}).values())
+        if not vals:
+            raise ValueError("no history for slot %02d:%02d" % (m // 60, m % 60))
+        cols.append(vals)
+    res = []
+    for _ in range(sims):
+        res.append(run_path([rng.choice(c) for c in cols], slots, now, p))
+    return res
+
+
+def replay(pool, slots, now, p):
+    keys = ["%02d:%02d" % (m // 60, m % 60) for m in slots]
+    days = None
+    for k in keys:
+        ds = set(pool.get(k, {}).keys())
+        days = ds if days is None else days & ds
+    out = []
+    for d in sorted(days or []):
+        out.append(run_path([pool[k][d] for k in keys], slots, now, p))
+    return out
+
+
+def scenario_grid(spot, strike, kind, expiry, entry, iv, rate, now, flat, lot,
+                  moves=(-1.0, -0.5, -0.25, 0.0, 0.25, 0.5, 1.0), iv_shocks=(0.0, -2.0, 2.0)):
+    """What-if table: option premium and P&L per lot for a spot move (percent) at three times,
+    and for IV shocks in vol points. Pure Black-Scholes repricing, no randomness."""
+    flat_dt = now.replace(hour=flat.hour, minute=flat.minute, second=0, microsecond=0)
+    times = [("now", now)]
+    if now + timedelta(hours=1) < flat_dt:
+        times.append(("+1h", now + timedelta(hours=1)))
+    times.append(("flat-by", flat_dt))
+    blocks = []
+    for shock in iv_shocks:
+        sig = max(iv + shock / 100.0, 0.01)
+        rows = []
+        for m in moves:
+            row = {"move": "%+.2f%%" % m, "spot": "%.0f" % (spot * (1 + m / 100.0))}
+            for label, t in times:
+                prem = bs_price(spot * (1 + m / 100.0), strike, years_to(expiry, t), rate, 0.0, sig, kind)
+                row[label] = "%6.1f (%+d)" % (prem, round((prem - entry) * lot))
+            rows.append(row)
+        blocks.append((shock, [t[0] for t in times], rows))
+    return blocks
+
+
+def print_scenarios(blocks):
+    print("\nScenario analysis: premium (P&L Rs per lot) if spot moves by X and time passes. Model prices.")
+    for shock, labels, rows in blocks:
+        print("\n  IV %s" % ("unchanged" if shock == 0 else "%+g vol points" % shock))
+        print("  %-8s %-8s " % ("move", "spot") + " ".join("%-18s" % l for l in labels))
+        for r in rows:
+            print("  %-8s %-8s " % (r["move"], r["spot"]) + " ".join("%-18s" % r[l] for l in labels))
+
+
+def verdict(mc, hist):
+    edge = mc["p_target"] - mc["p_stop"]
+    if abs(edge) < 0.05:
+        s = "close to a coin flip between target and stop"
+    elif edge > 0:
+        s = "target is reached first more often than the stop in this model"
+    else:
+        s = "the stop is hit first more often than the target in this model"
+    ev = "average result per lot is %s Rs %.0f BEFORE charges" % ("+" if mc["mean_pnl_lot"] >= 0 else "-",
+                                                                   abs(mc["mean_pnl_lot"]))
+    return "%s; %s. Add charges and slippage, which this does not." % (s, ev)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--index", required=True)
+    p.add_argument("--kind", choices=["CE", "PE"], required=True)
+    p.add_argument("--strike", type=float, required=True)
+    p.add_argument("--expiry", required=True, help="YYYY-MM-DD")
+    p.add_argument("--spot", type=float, help="underlying now (else Yahoo)")
+    p.add_argument("--entry", type=float, required=True); p.add_argument("--stop", type=float, required=True)
+    p.add_argument("--target", type=float, required=True)
+    p.add_argument("--iv", type=float, help="percent; default = implied from entry premium")
+    p.add_argument("--start", help="entry time HH:MM IST (default now)")
+    p.add_argument("--flat-by", help="default from config (15:15)")
+    p.add_argument("--sims", type=int, default=10000); p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--source", choices=["yahoo", "synthetic"], default="yahoo")
+    p.add_argument("--vol", type=float, default=0.13, help="synthetic only: annual vol, e.g. 0.13")
+    p.add_argument("--lot", type=int)
+    p.add_argument("--scenarios", action="store_true", help="also print a spot-move / time / IV what-if grid")
+    a = p.parse_args(argv)
+
+    cfg = config()
+    inst = instrument(a.index)
+    lot = a.lot or inst.get("lot")
+    if not lot:
+        sys.exit("lot size unknown: pass --lot")
+    expiry = datetime.strptime(a.expiry, "%Y-%m-%d").date()
+    now = now_ist()
+    if a.start:
+        h, m = a.start.split(":")
+        now = now.replace(hour=int(h), minute=int(m), second=0, microsecond=0)
+    flat = parse_hhmm(a.flat_by or cfg["flat_by"])
+
+    if a.source == "yahoo":
+        if not inst.get("yahoo"):
+            sys.exit("no Yahoo symbol for %s: use --source synthetic" % inst["name"])
+        bars = yahoo_bars(inst["yahoo"], "5m", "60d")
+        pool = returns_by_slot(bars)
+        spot = a.spot or bars[-1]["c"]
+        src = "%s 5-minute bars, %d sessions" % (inst["yahoo"], len({b["t"].date() for b in bars}))
+    else:
+        if not a.spot:
+            sys.exit("--spot is required with --source synthetic")
+        pool, spot = synthetic_returns(a.vol), a.spot
+        src = "SYNTHETIC normal returns at %.0f%% annual vol (no real history used)" % (a.vol * 100)
+
+    T0 = years_to(expiry, now)
+    iv = a.iv / 100.0 if a.iv else implied_vol(a.entry, spot, a.strike, T0, cfg["rate"], 0.0, a.kind)
+    if not iv:
+        sys.exit("entry premium %.2f can't be explained by Black-Scholes at spot %.2f: check inputs" % (a.entry, spot))
+    prm = {"spot": spot, "strike": a.strike, "kind": a.kind, "expiry": expiry, "entry": a.entry,
+           "stop": a.stop, "target": a.target, "iv": iv, "rate": cfg["rate"]}
+    slots = slots_between(now, flat)
+    if len(slots) < 2:
+        sys.exit("less than two 5-minute bars left before %s" % flat.strftime("%H:%M"))
+
+    mc = summarize(monte_carlo(pool, slots, now, prm, a.sims, a.seed), prm, lot)
+    hs = replay(pool, slots, now, prm)
+    print("%s %s %g %s   entry %.2f stop %.2f target %.2f   lot %d   IV %.1f%% (held constant)" % (
+        inst["name"], a.expiry, a.strike, a.kind, a.entry, a.stop, a.target, lot, iv * 100))
+    print("Spot %.2f   from %s to %s IST (%d bars)   data: %s" % (spot, now.strftime("%H:%M"),
+                                                               flat.strftime("%H:%M"), len(slots), src))
+    print("DATA LABEL: %s" % ("SIMULATED/OFFLINE (synthetic returns, not market history)" if a.source == "synthetic"
+                              else "HISTORICAL underlying bars (Yahoo, unofficial, may lag); option prices are "
+                                   "THEORETICAL Black-Scholes, not historical option quotes"))
+    print("Inputs the tool did not verify: spot (%s), entry premium, stop, target." % (
+        "you gave it" if a.spot else "last Yahoo bar"))
+    print(rules_banner())
+    print("\n%d simulated sessions (seed %d):" % (mc["n"], a.seed))
+    print("  target first %5.1f%%   stop first %5.1f%%   neither by flat time %5.1f%%" % (
+        mc["p_target"] * 100, mc["p_stop"] * 100, mc["p_flat"] * 100))
+    print("  per lot (Rs): mean %+.0f   p10 %+.0f   median %+.0f   p90 %+.0f   mean R %+.2f" % (
+        mc["mean_pnl_lot"], mc["p10"], mc["p50"], mc["p90"], mc["mean_R"]))
+    if hs:
+        h = summarize(hs, prm, lot)
+        print("\nReplay of %d %s paths on today's contract:" % (
+            h["n"], "SYNTHETIC" if a.source == "synthetic" else "real past sessions'"))
+        print("  target first %d   stop first %d   neither %d   (mean per lot Rs %+.0f)" % (
+            round(h["p_target"] * h["n"]), round(h["p_stop"] * h["n"]), round(h["p_flat"] * h["n"]),
+            h["mean_pnl_lot"]))
+    if a.scenarios:
+        print_scenarios(scenario_grid(spot, a.strike, a.kind, expiry, a.entry, iv, cfg["rate"], now, flat, lot))
+    print("\nVerdict: " + verdict(mc, None))
+    print("These percentages are frequencies in a MODEL built from the last ~60 sessions. They are not "
+          "probabilities of what will happen and not a guarantee.")
+    print("Caveats: IV is held constant (a real IV crush or spike changes everything); no gaps, halts or "
+          "news; fills are assumed at the model price; bars are Yahoo's, which can lag. Expiry-day contracts "
+          "decay fastest. A reality check, not a promise.")
+
+
+if __name__ == "__main__":
+    main()
