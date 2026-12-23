@@ -1,8 +1,11 @@
 {
+  "$schema": "https://www.schemastore.org/claude-code-marketplace.json",
   "name": "india-trader-marketplace",
   "owner": {
-    "name": "Ashwin"
+    "name": "Ashwin",
+    "url": "https://github.com/ashwinp0798"
   },
+  "description": "India Trader AI plugins for NSE, BSE and F&O trading analysis",
   "metadata": {
     "description": "India Trader AI plugins for NSE, BSE and F&O trading analysis"
   },
@@ -10,7 +13,9 @@
     {
       "name": "india-trader-ai",
       "source": "./",
-      "description": "Indian stock market scanner, news, options analysis, risk planner and trading simulator"
+      "description": "Indian stock market scanner, news, options analysis, risk planner and trading simulator. Analysis only: never places orders.",
+      "category": "finance",
+      "tags": ["india", "nse", "bse", "options", "nifty", "risk-management"]
     }
   ]
 }
