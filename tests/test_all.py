@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for d in ("india-common", "india-options", "india-scanner", "india-plan", "india-timemachine", "india-news"):
-    sys.path.insert(0, os.path.join(ROOT, d))
+    sys.path.insert(0, os.path.join(ROOT, "scripts", d))
 
 os.environ["TRADER_DIR"] = tempfile.mkdtemp()
 
@@ -386,6 +386,110 @@ class Scanner(unittest.TestCase):
 
     def test_range_still_forming(self):
         self.assertEqual(scan.orb_status(self._orb_bars([])[:2])["state"], "range still forming")
+
+
+class NewScannerFeatures(unittest.TestCase):
+    def test_structure_bullish_bearish_sideways(self):
+        up = bars_from_closes([100 + i for i in range(60)])
+        down = bars_from_closes([200 - i for i in range(60)])
+        flat = bars_from_closes([100 + (1 if i % 2 else -1) for i in range(60)])
+        self.assertEqual(scan.structure(up), "bullish")
+        self.assertEqual(scan.structure(down), "bearish")
+        self.assertEqual(scan.structure(flat), "sideways")
+        self.assertEqual(scan.structure(up[:10]), "n/a")
+
+    def test_breakdown20_and_short_levels(self):
+        setups, m = scan.daily_setups(bars_from_closes([100.0] * 30 + [90.0]))
+        self.assertIn("breakdown20", setups)
+        lv = m["levels"]
+        self.assertEqual(lv["side"], "short")
+        self.assertGreater(lv["stop"], lv["entry"])
+        self.assertLess(lv["target"], lv["entry"])
+        self.assertAlmostEqual((lv["entry"] - lv["target"]) / (lv["stop"] - lv["entry"]), 2.0, places=2)
+
+    def test_long_levels_two_r(self):
+        setups, m = scan.daily_setups(bars_from_closes([100.0] * 30 + [110.0]))
+        lv = m["levels"]
+        self.assertEqual(lv["side"], "long")
+        self.assertAlmostEqual((lv["target"] - lv["entry"]) / (lv["entry"] - lv["stop"]), 2.0, places=2)
+
+    def test_no_levels_without_direction(self):
+        self.assertIsNone(scan.levels_for(["oversold"], 100.0, 2.0))
+        self.assertIsNone(scan.levels_for(["breakout20"], 100.0, None))
+
+    def test_orb_levels(self):
+        t = Scanner()
+        r = scan.orb_status(t._orb_bars([101.6]))
+        self.assertEqual(r["stop"], 100.5)                    # midpoint of 99.5 and 101.5
+        self.assertAlmostEqual(r["target"], 101.6 + 2 * (101.6 - 100.5), places=2)
+        r2 = scan.orb_status(t._orb_bars([99.0]))
+        self.assertEqual(r2["stop"], 100.5)
+        self.assertLess(r2["target"], r2["price"])
+
+
+class NewNewsFeatures(unittest.TestCase):
+    def test_impact(self):
+        self.assertEqual(news.impact(["rbi"]), "HIGH")
+        self.assertEqual(news.impact(["crude"]), "MEDIUM")
+        self.assertEqual(news.impact([]), "LOW")
+
+    def test_verification_labels_never_say_verified(self):
+        self.assertEqual(news.verification("Reliance may acquire stake, sources say", "Mint"), "SPECULATIVE")
+        self.assertEqual(news.verification("Reliance posts Q3 profit of Rs 20,000 crore", "Economic Times"), "UNCONFIRMED")
+        self.assertEqual(news.verification("RBI keeps repo rate unchanged", "Reserve Bank of India"), "PRIMARY-SOURCE?")
+        self.assertNotIn("VERIFIED", {news.verification("x", "y"), news.verification("could rise", "y")})
+
+    def test_month_may_is_not_speculation(self):
+        self.assertEqual(news.verification("Results due in May 2026", "Mint"), "UNCONFIRMED")
+
+
+class DataIntegrity(unittest.TestCase):
+    def test_rules_banner_has_date_and_sources(self):
+        b = inlib.rules_banner(date(2026, 12, 25))
+        self.assertIn("2026-12-21", b)
+        self.assertIn("NSE", b)
+        self.assertNotIn("STALE", b)
+
+    def test_rules_banner_flags_stale(self):
+        self.assertIn("STALE", inlib.rules_banner(date(2027, 3, 1)))
+
+    def test_instruments_have_as_of(self):
+        as_of, srcs = inlib.rules_meta()
+        self.assertTrue(as_of and srcs)
+
+    def test_chain_labels_cover_every_source(self):
+        for k in ("nse", "csv", "model"):
+            self.assertIn(k, options.DATA_LABEL)
+        self.assertIn("THEORETICAL", options.DATA_LABEL["model"])
+
+    def test_ladder_has_greeks(self):
+        now = inlib.now_ist()                       # ladder_rows reads the real clock: price at the same moment
+        exp = now.date() + timedelta(days=7)
+        rows = options.model_chain(25728.55, 50, exp, 0.13, 0.0, 6, 0.06, now)
+        c = {"index": "NIFTY", "spot": 25728.55, "expiry": exp.isoformat(), "source": "model", "step": 50,
+             "lot": 65, "rate": 0.06, "rows": rows}
+        r = options.ladder_rows(c, "CE", 1)[1]
+        self.assertNotEqual(r["gamma"], "-")
+        self.assertNotEqual(r["vega"], "-")
+
+
+class Scenarios(unittest.TestCase):
+    def test_grid_monotonic_and_zero_move_now_is_entry(self):
+        now = datetime(2026, 12, 21, 10, 20, tzinfo=IST)
+        T = inlib.years_to(date(2026, 12, 22), now)
+        iv = inlib.implied_vol(48.0, 25728.0, 25800.0, T, 0.06, 0.0, "CE")
+        blocks = tm.scenario_grid(25728.0, 25800.0, "CE", date(2026, 12, 22), 48.0, iv, 0.06, now,
+                                  inlib.parse_hhmm("15:15"), 65)
+        shock, labels, rows = blocks[0]
+        self.assertEqual(shock, 0.0)
+        self.assertEqual(labels[0], "now")
+        prem_now = [float(r["now"].split()[0]) for r in rows]
+        self.assertEqual(prem_now, sorted(prem_now))               # calls rise with spot
+        zero = [r for r in rows if r["move"] == "+0.00%"][0]
+        self.assertAlmostEqual(float(zero["now"].split()[0]), 48.0, places=1)
+        self.assertLess(float(zero["flat-by"].split()[0]), 48.0)   # time decay with no move
+        lo_iv = [r for r in blocks[1][2] if r["move"] == "+0.00%"][0]
+        self.assertLess(float(lo_iv["now"].split()[0]), 48.0)      # IV down hurts a long option
 
 
 if __name__ == "__main__":

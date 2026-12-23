@@ -10,11 +10,17 @@ import sys
 from datetime import datetime, date, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "india-common"))
-from inlib import (IST, DAYNAME, atm_strike, bs_greeks, bs_price, config, implied_vol,  # noqa: E402
+from inlib import (IST, DAYNAME, rules_banner, atm_strike, bs_greeks, bs_price, config, implied_vol,  # noqa: E402
                    infer_step, instrument, jload, jsave, moneyness, nse_json, now_ist,
                    round_tick, table, tpath, upcoming_expiries, years_to, yahoo_bars)
 
 CHAIN_FILE = lambda: tpath("chain.json")  # noqa: E731
+
+DATA_LABEL = {
+    "nse": "LIVE/near-live: fetched from NSE at the 'asof' time (NSE data can lag or be incomplete)",
+    "csv": "SNAPSHOT: from a CSV you exported, so its age is whatever the export time was (not known to this tool)",
+    "model": "THEORETICAL: Black-Scholes model prices, NOT market quotes",
+}
 
 
 # ---------- building a chain ----------
@@ -243,6 +249,7 @@ def ladder_rows(c, kind, n):
             "label": moneyness(kind, k, spot, step), "strike": "%g" % k, "ltp": "%.2f" % p,
             "intrinsic": "%.2f" % intr, "timeval": "%.2f" % (p - intr),
             "iv": "%.1f" % (iv * 100) if iv else "-",
+            "gamma": "%.5f" % g["gamma"] if g else "-", "vega": "%.2f" % g["vega"] if g else "-",
             "delta": "%.2f" % g["delta"] if g else "-",
             "theta_lot": "%.0f" % (g["theta"] * lot) if g else "-",
             "cost_lot": "%.0f" % (p * lot),
@@ -260,15 +267,21 @@ LADDER_COLS = [("", "label", 5, "l"), ("strike", "strike", 8, "r"), ("ltp", "ltp
                ("vs spot%", "dist_pct", 8, "r"), ("OI", "oi", 10, "r")]
 
 
+GREEK_COLS = [("gamma", "gamma", 8, "r"), ("vega/pt", "vega", 7, "r")]
+
+
 def cmd_ladder(a):
     c = load_chain()
     d = datetime.strptime(c["expiry"], "%Y-%m-%d").date()
     print("%s  spot %.2f  expiry %s (%s, %.1f days)  lot %s  source=%s" % (
         c["index"], c["spot"], c["expiry"], DAYNAME[d.weekday()],
         years_to(d) * 365, c.get("lot"), c["source"]))
+    print("DATA: %s. Chain as of %s." % (DATA_LABEL.get(c["source"], c["source"]), c.get("asof")))
+    print(rules_banner())
+    cols = LADDER_COLS[:7] + GREEK_COLS + LADDER_COLS[7:] if a.greeks else LADDER_COLS
     for kind in (["CE", "PE"] if a.side == "both" else [a.side]):
         print("\n%s  (ITM -> ATM -> OTM)" % ("CALLS" if kind == "CE" else "PUTS"))
-        print(table(ladder_rows(c, kind, a.n), LADDER_COLS))
+        print(table(ladder_rows(c, kind, a.n), cols))
     print("\nLabels are strike-based: ATM = strike nearest spot; ITM1/OTM1 = one strike step away.")
     print("theta/lot/day = rupees of time value one lot loses per calendar day, all else equal.")
     if c["source"] == "model":
@@ -296,6 +309,7 @@ def cmd_summary(a):
     r0 = next(r for r in rows if r["strike"] == atm)
     ce, pe = ltp_of(r0["CE"]), ltp_of(r0["PE"])
     print("%s  spot %.2f  expiry %s  source=%s" % (c["index"], spot, c["expiry"], c["source"]))
+    print("DATA: %s. Chain as of %s." % (DATA_LABEL.get(c["source"], c["source"]), c.get("asof")))
     if ce and pe:
         s = ce + pe
         print("ATM %g straddle: %.2f + %.2f = %.2f (%.2f%% of spot). The market is pricing roughly "
@@ -409,6 +423,7 @@ def cmd_expiries(a):
               "  (moved earlier: %s is a holiday)" % e["raw"] if e["shifted"] else ""))
     if inst.get("lot_note"):
         print("note: " + inst["lot_note"])
+    print(rules_banner())
 
 
 def main(argv=None):
@@ -428,6 +443,7 @@ def main(argv=None):
     s.set_defaults(f=cmd_chain)
 
     s = sp.add_parser("ladder"); s.add_argument("--side", choices=["CE", "PE", "both"], default="both")
+    s.add_argument("--greeks", action="store_true", help="also show gamma and vega")
     s.add_argument("-n", type=int, default=3); s.set_defaults(f=cmd_ladder)
 
     s = sp.add_parser("summary"); s.set_defaults(f=cmd_summary)

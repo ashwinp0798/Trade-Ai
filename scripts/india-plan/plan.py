@@ -9,7 +9,7 @@ import sys
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "india-common"))
-from inlib import (IST, bs_greeks, charges, config, implied_vol, instrument, is_trading_day,  # noqa: E402
+from inlib import (IST, rules_banner, bs_greeks, charges, config, implied_vol, instrument, is_trading_day,  # noqa: E402
                    jload, jsave, moneyness, now_ist, parse_hhmm, round_tick, session_state,
                    tpath, years_to)
 
@@ -174,6 +174,10 @@ def cmd_size(a):
     elif "qty" in r:
         print("Size     : 0 lots fit your limits (decided by %s). For 1 lot: outlay Rs %.0f, loss at stop "
               "(with charges) Rs %.0f" % (r["decided_by"], r["outlay"], r["loss_at_stop"]))
+    print("Rules    : " + rules_banner())
+    print("Charges  : estimate only. " + config().get("costs_as_of", ""))
+    print("Inputs   : premium, spot and levels are what YOU supplied; this tool has not checked them "
+          "against a live quote.")
     for n in r["notes"]:
         print("Note     : " + n)
     for w in r["warns"]:

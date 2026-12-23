@@ -1,9 +1,0 @@
-{
-  "_note": "Index F&O facts as found on 2026-12-21 from exchange-circular summaries. Lot sizes and expiry days are revised by the exchanges: confirm with the NSE/BSE circular or your broker, or override in trader/instruments.json.",
-  "NIFTY":      {"exchange": "NSE", "yahoo": "^NSEI",   "nse_symbol": "NIFTY",     "lot": 65, "step": 50,  "weekly": true,  "expiry_weekday": "TUE", "style": "european, cash-settled"},
-  "BANKNIFTY":  {"exchange": "NSE", "yahoo": "^NSEBANK","nse_symbol": "BANKNIFTY", "lot": 30, "step": 100, "weekly": false, "expiry_weekday": "TUE", "style": "european, cash-settled"},
-  "FINNIFTY":   {"exchange": "NSE", "yahoo": "NIFTY_FIN_SERVICE.NS", "nse_symbol": "FINNIFTY", "lot": 60, "step": 50, "weekly": false, "expiry_weekday": "TUE", "style": "european, cash-settled"},
-  "MIDCPNIFTY": {"exchange": "NSE", "yahoo": null,      "nse_symbol": "MIDCPNIFTY","lot": 120,"step": 25,  "weekly": false, "expiry_weekday": "TUE", "style": "european, cash-settled"},
-  "SENSEX":     {"exchange": "BSE", "yahoo": "^BSESN",  "nse_symbol": null,        "lot": 20, "step": 100, "weekly": true,  "expiry_weekday": "THU", "style": "european, cash-settled",
-                 "lot_note": "One source says the Sensex lot becomes 25 from the Jan 2027 contracts. Check the BSE circular."}
-}

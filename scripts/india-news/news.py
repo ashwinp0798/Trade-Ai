@@ -29,6 +29,31 @@ TAGS = [
 ]
 HIGH = {"rbi", "regulatory", "halt/ban", "results"}
 
+# Heuristics for a first-pass label only. "VERIFIED" is never assigned by this script: only Claude (or you)
+# can say that, after opening the primary source and reading it.
+SPECULATIVE = (r"\b(might|could|likely|unlikely|expected to|set to|poised|rumou?rs?|speculation|buzz|"
+               r"reportedly|sources?|insiders?|eyes|eyeing|mulls?|plans? to|in talks|said to|tipped)\b")
+PRIMARY_SOURCES = ("reserve bank of india", "rbi", "sebi", "pib", "press information bureau", "nse india",
+                   "national stock exchange", "bse india", "bombay stock exchange", "ministry of finance",
+                   "income tax department", "fda")
+
+
+def impact(tags):
+    """HIGH: results, RBI, regulatory, ban/halt. MEDIUM: any other tagged theme. LOW: untagged."""
+    if HIGH & set(tags):
+        return "HIGH"
+    return "MEDIUM" if tags else "LOW"
+
+
+def verification(title, source):
+    """First-pass label from the wording and publisher. Not a fact check."""
+    src = (source or "").lower()
+    if any(p in src for p in PRIMARY_SOURCES):
+        return "PRIMARY-SOURCE?"       # looks like an official body: still open it and read it
+    if re.search(SPECULATIVE, title.lower()):
+        return "SPECULATIVE"
+    return "UNCONFIRMED"               # a media report nobody here has checked
+
 
 def tag(title):
     low = title.lower()
@@ -91,7 +116,8 @@ def main(argv=None):
             tg = tag(i["title"])
             flag = "!" if HIGH & set(tg) else " "
             ts = i["when"].strftime("%a %H:%M") if i["when"] else "--:--"
-            print("%s %s IST  [%s]  %s  (%s)" % (flag, ts, ",".join(tg) or "-", i["title"], i["source"]))
+            print("%s %s IST  %-6s %-15s [%s]  %s  (%s)" % (flag, ts, impact(tg), verification(i["title"], i["source"]),
+                                                           ",".join(tg) or "-", i["title"], i["source"]))
             print("      " + i["link"])
         for i in items:
             new_seen.add(i["link"])
@@ -100,7 +126,11 @@ def main(argv=None):
 
     exp = upcoming_expiries("NIFTY", n=1)[0]["date"]
     print("\nEvent calendar: next Nifty weekly expiry %s; Sensex weekly is Thursday; Bank Nifty is monthly only." % exp)
-    print("Headlines are leads, not facts: open the story before you act. Nothing here is a trade signal.")
+    print("DATA: headlines from Google News (India edition), as published; times are IST. Impact (HIGH/MEDIUM/LOW) "
+          "comes from keyword tags. SPECULATIVE / UNCONFIRMED / PRIMARY-SOURCE? are wording-and-publisher "
+          "heuristics, NOT fact checks: open the story, and for exchange or regulator news open the primary "
+          "filing, before calling anything verified.")
+    print("Nothing here is a trade signal.")
     if not a.dry_run:
         jsave(state_path, {"seen": sorted(new_seen)[-2000:]})
 

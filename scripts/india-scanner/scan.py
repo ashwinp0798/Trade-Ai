@@ -27,7 +27,7 @@ def load_universe(name, symbols=None, file=None):
     if symbols:
         return [s.upper() for s in symbols]
     if file:
-        return [l.strip().upper() for l in open(file) if l.strip() and not l.startswith("#")]
+        return [l.strip().upper() for l in open(file, encoding="utf-8") if l.strip() and not l.startswith("#")]
     if name == "fno":
         lots = jload(tpath("state", "fno_lots.json"))
         if not lots:
@@ -62,16 +62,67 @@ def rsi(closes, n=14):
     return 100.0 - 100.0 / (1.0 + ag / al)
 
 
+def atr(bars, n=14):
+    trs = []
+    for i in range(1, len(bars)):
+        h, l, pc = bars[i]["h"], bars[i]["l"], bars[i - 1]["c"]
+        trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+    return mean(trs[-n:]) if len(trs) >= n else None
+
+
+def structure(bars):
+    """bullish / bearish / sideways from the last 20 sessions: compare the latest 10 sessions' swing
+    high and low with the 10 before, and price against the 20-day (and 50-day when available) average."""
+    if len(bars) < 25:
+        return "n/a"
+    c = [b["c"] for b in bars]
+    s20 = sma(c, 20)
+    s50 = sma(c, 50)
+    h1, h0 = max(b["h"] for b in bars[-10:]), max(b["h"] for b in bars[-20:-10])
+    l1, l0 = min(b["l"] for b in bars[-10:]), min(b["l"] for b in bars[-20:-10])
+    above = c[-1] > s20
+    if h1 > h0 and l1 > l0 and above and (s50 is None or s20 > s50):
+        return "bullish"
+    if h1 < h0 and l1 < l0 and not above and (s50 is None or s20 < s50):
+        return "bearish"
+    return "sideways"
+
+
+LONG_SETUPS = ("breakout20", "reclaim20", "oversold-bounce")
+
+
+def levels_for(setups, close, atr_v):
+    """ILLUSTRATIVE entry/stop/target from the rule, not a recommendation: entry at the last close,
+    stop 1.5 x ATR14 away, target 2R."""
+    if not atr_v or not setups:
+        return None
+    if "breakdown20" in setups:
+        side = "short"
+    elif any(x in setups for x in LONG_SETUPS):
+        side = "long"
+    else:
+        return None
+    risk = 1.5 * atr_v
+    if side == "long":
+        stop, target = close - risk, close + 2 * risk
+    else:
+        stop, target = close + risk, close - 2 * risk
+    return {"side": side, "entry": round(close, 2), "stop": round(stop, 2), "target": round(target, 2), "rr": 2.0}
+
+
 def daily_setups(bars):
     """Rules on daily bars. Returns (setups, metrics) or None if too little data."""
     if len(bars) < 25:
         return None
     c = [b["c"] for b in bars]
     h = [b["h"] for b in bars]
+    lo = [b["l"] for b in bars]
     v = [b["v"] for b in bars]
     out = []
     if c[-1] > max(h[-21:-1]):
         out.append("breakout20")
+    if c[-1] < min(lo[-21:-1]):
+        out.append("breakdown20")
     s_now, s_prev = sma(c, 20), sma(c[:-1], 20)
     if s_now and s_prev and c[-2] < s_prev and c[-1] > s_now:
         out.append("reclaim20")
@@ -82,9 +133,11 @@ def daily_setups(bars):
         out.append("oversold-bounce")
     avg_v = mean(v[-21:-1])
     vr = v[-1] / avg_v if avg_v else None
-    return out, {"close": round(c[-1], 2), "chg_pct": round((c[-1] / c[-2] - 1) * 100, 2),
-                 "rsi": round(r_now, 1) if r_now is not None else None,
-                 "vol_ratio": round(vr, 2) if vr else None}
+    lv = levels_for(out, c[-1], atr(bars))
+    m = {"close": round(c[-1], 2), "chg_pct": round((c[-1] / c[-2] - 1) * 100, 2),
+         "rsi": round(r_now, 1) if r_now is not None else None,
+         "vol_ratio": round(vr, 2) if vr else None, "structure": structure(bars), "levels": lv}
+    return out, m
 
 
 def orb_status(bars, at=None, minutes=15):
@@ -107,12 +160,16 @@ def orb_status(bars, at=None, minutes=15):
            "last": round((rest[-1] if rest else rng[-1])["c"], 2)}
     for b in rest:
         if b["c"] > hi:
+            mid = (hi + lo) / 2.0
             res.update(state="LONG trigger", time=b["t"].strftime("%H:%M"), price=round(b["c"], 2),
-                       over_pct=round((b["c"] / hi - 1) * 100, 2))
+                       over_pct=round((b["c"] / hi - 1) * 100, 2),
+                       stop=round(mid, 2), target=round(b["c"] + 2 * (b["c"] - mid), 2))
             return res
         if b["c"] < lo:
+            mid = (hi + lo) / 2.0
             res.update(state="SHORT trigger", time=b["t"].strftime("%H:%M"), price=round(b["c"], 2),
-                       over_pct=round((b["c"] / lo - 1) * 100, 2))
+                       over_pct=round((b["c"] / lo - 1) * 100, 2),
+                       stop=round(mid, 2), target=round(b["c"] - 2 * (mid - b["c"]), 2))
             return res
     return res
 
@@ -150,15 +207,24 @@ def cmd_daily(a):
             return None
         d = {"symbol": s, "setups": ",".join(r[0]) or "-", "n": len(r[0])}
         d.update(r[1])
+        lv = d.get("levels") or {}
+        d.update(side=lv.get("side", "-"), entry=lv.get("entry", "-"), stop=lv.get("stop", "-"),
+                 target=lv.get("target", "-"))
         return d
 
     rows = sorted(_each(syms, one, a.sleep), key=lambda r: (-r["n"], r["symbol"]))
     jsave(tpath("watchlist.json"), {"asof": now_ist().isoformat(timespec="seconds"), "kind": "daily",
                                     "items": rows})
     print("%d of %d symbols have a setup -> %s" % (len(rows), len(syms), tpath("watchlist.json")))
-    print(table(rows, [("symbol", "symbol", 12, "l"), ("setups", "setups", 28, "l"), ("close", "close", 10, "r"),
-                       ("chg%", "chg_pct", 6, "r"), ("RSI", "rsi", 5, "r"), ("vol x", "vol_ratio", 6, "r")]))
-    print("Daily bars from Yahoo (unofficial, can lag). Setups are leads to look at, not signals to act on.")
+    print(table(rows, [("symbol", "symbol", 12, "l"), ("setups", "setups", 28, "l"), ("structure", "structure", 9, "l"),
+                       ("close", "close", 10, "r"), ("chg%", "chg_pct", 6, "r"), ("RSI", "rsi", 5, "r"),
+                       ("vol x", "vol_ratio", 6, "r"), ("side", "side", 5, "l"), ("entry", "entry", 10, "r"),
+                       ("stop", "stop", 10, "r"), ("target", "target", 10, "r")]))
+    print("DATA: HISTORICAL daily bars from Yahoo Finance (unofficial, can lag or skip; last bar may be a "
+          "partial session if run during market hours).")
+    print("Levels are ILLUSTRATIVE from the rule (entry = last close, stop = 1.5 x ATR14, target = 2R), not a "
+          "recommendation. Structure: bullish/bearish/sideways from swing highs/lows and the 20/50-day averages.")
+    print("Setups are leads to look at, not signals to act on.")
 
 
 def cmd_orb(a):
@@ -178,12 +244,15 @@ def cmd_orb(a):
     for r in rows:
         r.setdefault("time", "-"); r.setdefault("price", "-"); r.setdefault("over_pct", "-")
         r.setdefault("or_high", "-"); r.setdefault("or_low", "-")
+        r.setdefault("stop", "-"); r.setdefault("target", "-")
     jsave(tpath("watchlist.json"), {"asof": now_ist().isoformat(timespec="seconds"), "kind": "orb",
                                     "items": rows})
     print("%d triggers -> %s" % (len(rows), tpath("watchlist.json")))
     print(table(rows, [("symbol", "symbol", 12, "l"), ("state", "state", 14, "l"), ("OR high", "or_high", 9, "r"),
                        ("OR low", "or_low", 9, "r"), ("time", "time", 5, "r"), ("price", "price", 9, "r"),
-                       ("beyond%", "over_pct", 8, "r")]))
+                       ("beyond%", "over_pct", 8, "r"), ("stop", "stop", 9, "r"), ("target", "target", 9, "r")]))
+    print("DATA: HISTORICAL/possibly delayed 5-minute bars from Yahoo Finance; confirm against your broker. "
+          "Stop = opening-range midpoint, target = 2R: illustrative, not a recommendation.")
     print("A SHORT trigger on an index/stock is a bearish read: this pack's planner only sizes BUYING "
           "calls/puts, so you'd look at puts for it.")
 

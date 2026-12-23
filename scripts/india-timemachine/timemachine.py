@@ -15,7 +15,7 @@ import sys
 from datetime import datetime, timedelta, time as dtime
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "india-common"))
-from inlib import (IST, bs_price, config, implied_vol, instrument, jload, mean, now_ist,  # noqa: E402
+from inlib import (IST, rules_banner, bs_price, config, implied_vol, instrument, jload, mean, now_ist,  # noqa: E402
                    parse_hhmm, percentile, years_to, yahoo_bars)
 
 BAR_MIN = 5
@@ -120,6 +120,38 @@ def replay(pool, slots, now, p):
     return out
 
 
+def scenario_grid(spot, strike, kind, expiry, entry, iv, rate, now, flat, lot,
+                  moves=(-1.0, -0.5, -0.25, 0.0, 0.25, 0.5, 1.0), iv_shocks=(0.0, -2.0, 2.0)):
+    """What-if table: option premium and P&L per lot for a spot move (percent) at three times,
+    and for IV shocks in vol points. Pure Black-Scholes repricing, no randomness."""
+    flat_dt = now.replace(hour=flat.hour, minute=flat.minute, second=0, microsecond=0)
+    times = [("now", now)]
+    if now + timedelta(hours=1) < flat_dt:
+        times.append(("+1h", now + timedelta(hours=1)))
+    times.append(("flat-by", flat_dt))
+    blocks = []
+    for shock in iv_shocks:
+        sig = max(iv + shock / 100.0, 0.01)
+        rows = []
+        for m in moves:
+            row = {"move": "%+.2f%%" % m, "spot": "%.0f" % (spot * (1 + m / 100.0))}
+            for label, t in times:
+                prem = bs_price(spot * (1 + m / 100.0), strike, years_to(expiry, t), rate, 0.0, sig, kind)
+                row[label] = "%6.1f (%+d)" % (prem, round((prem - entry) * lot))
+            rows.append(row)
+        blocks.append((shock, [t[0] for t in times], rows))
+    return blocks
+
+
+def print_scenarios(blocks):
+    print("\nScenario analysis: premium (P&L Rs per lot) if spot moves by X and time passes. Model prices.")
+    for shock, labels, rows in blocks:
+        print("\n  IV %s" % ("unchanged" if shock == 0 else "%+g vol points" % shock))
+        print("  %-8s %-8s " % ("move", "spot") + " ".join("%-18s" % l for l in labels))
+        for r in rows:
+            print("  %-8s %-8s " % (r["move"], r["spot"]) + " ".join("%-18s" % r[l] for l in labels))
+
+
 def verdict(mc, hist):
     edge = mc["p_target"] - mc["p_stop"]
     if abs(edge) < 0.05:
@@ -149,6 +181,7 @@ def main(argv=None):
     p.add_argument("--source", choices=["yahoo", "synthetic"], default="yahoo")
     p.add_argument("--vol", type=float, default=0.13, help="synthetic only: annual vol, e.g. 0.13")
     p.add_argument("--lot", type=int)
+    p.add_argument("--scenarios", action="store_true", help="also print a spot-move / time / IV what-if grid")
     a = p.parse_args(argv)
 
     cfg = config()
@@ -192,6 +225,12 @@ def main(argv=None):
         inst["name"], a.expiry, a.strike, a.kind, a.entry, a.stop, a.target, lot, iv * 100))
     print("Spot %.2f   from %s to %s IST (%d bars)   data: %s" % (spot, now.strftime("%H:%M"),
                                                                flat.strftime("%H:%M"), len(slots), src))
+    print("DATA LABEL: %s" % ("SIMULATED/OFFLINE (synthetic returns, not market history)" if a.source == "synthetic"
+                              else "HISTORICAL underlying bars (Yahoo, unofficial, may lag); option prices are "
+                                   "THEORETICAL Black-Scholes, not historical option quotes"))
+    print("Inputs the tool did not verify: spot (%s), entry premium, stop, target." % (
+        "you gave it" if a.spot else "last Yahoo bar"))
+    print(rules_banner())
     print("\n%d simulated sessions (seed %d):" % (mc["n"], a.seed))
     print("  target first %5.1f%%   stop first %5.1f%%   neither by flat time %5.1f%%" % (
         mc["p_target"] * 100, mc["p_stop"] * 100, mc["p_flat"] * 100))
@@ -204,7 +243,11 @@ def main(argv=None):
         print("  target first %d   stop first %d   neither %d   (mean per lot Rs %+.0f)" % (
             round(h["p_target"] * h["n"]), round(h["p_stop"] * h["n"]), round(h["p_flat"] * h["n"]),
             h["mean_pnl_lot"]))
+    if a.scenarios:
+        print_scenarios(scenario_grid(spot, a.strike, a.kind, expiry, a.entry, iv, cfg["rate"], now, flat, lot))
     print("\nVerdict: " + verdict(mc, None))
+    print("These percentages are frequencies in a MODEL built from the last ~60 sessions. They are not "
+          "probabilities of what will happen and not a guarantee.")
     print("Caveats: IV is held constant (a real IV crush or spike changes everything); no gaps, halts or "
           "news; fills are assumed at the model price; bars are Yahoo's, which can lag. Expiry-day contracts "
           "decay fastest. A reality check, not a promise.")

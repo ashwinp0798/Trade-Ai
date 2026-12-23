@@ -1,108 +1,151 @@
-# India Trader skill pack
+# India Trader AI
 
-Claude skills for the Indian market: NSE and BSE, Nifty, Bank Nifty, Sensex, and F&O options with an
-ITM / ATM / OTM view of every strike. It is modelled on the US
-[day-trader-skill](https://github.com/Jakeschincariol/day-trader-skill) idea (scan, check news, plan,
-size, simulate) but rebuilt for India: lots instead of shares, weekly and monthly expiries, rupees,
-IST, NSE/BSE holidays, STT and the new 15:45 F&O close.
+A Claude Code plugin for the Indian market: NSE and BSE, Nifty, Bank Nifty, FinNifty, Midcap Nifty, Sensex and
+F&O options, with an ITM / ATM / OTM view of every strike. Inspired by the US
+[day-trader-skill](https://github.com/Jakeschincariol/day-trader-skill), rebuilt for India: lots instead of
+shares, weekly and monthly expiries, rupees, IST, NSE/BSE holidays, STT and the 15:45 F&O close.
 
-Free, no signup, no API key. Plain Python 3.8+ (standard library only). **Nothing in this pack can
-place an order.** It has no broker connection and holds no keys.
+**It analyses. It never places orders**, has no broker connection and holds no keys.
+**Not SEBI-registered investment advice.** See [Risk disclosure](#risk-disclosure).
+
+## Install (3 steps)
+
+1. Install [Claude Code](https://code.claude.com) and open it in any folder (type `claude` in a terminal).
+2. Register this marketplace, then install the plugin:
+
+```text
+/plugin marketplace add ashwinp0798/Trade-Ai
+
+/plugin install india-trader-ai@india-trader-marketplace
+```
+
+3. Type `/india` and pick a skill from the list. If nothing shows, restart Claude Code.
+
+Same thing from a normal terminal (no Claude session needed):
+
+```bash
+claude plugin marketplace add ashwinp0798/Trade-Ai
+claude plugin install india-trader-ai@india-trader-marketplace
+claude plugin list
+```
+
+Update later with `claude plugin marketplace update india-trader-marketplace` then
+`claude plugin update india-trader-ai@india-trader-marketplace`. Remove with
+`claude plugin uninstall india-trader-ai`.
 
 ## The five skills
 
-| command | job | what it does |
+Claude Code puts every plugin skill under the plugin's name, so the slash commands are the **prefixed** forms
+below. You can also just ask in plain words ("scan Bank Nifty for opening-range breakouts") and Claude picks the
+skill from its description.
+
+| Slash command | What it does |
+| --- | --- |
+| `/india-trader-ai:india-scanner` | Nifty 50, Bank Nifty and F&O stocks: 20-day breakout/breakdown, 20-DMA reclaim, oversold, 15-minute opening-range breakout, bullish/bearish/sideways structure, illustrative entry / stop / target. |
+| `/india-trader-ai:india-news` | Market and stock headlines (RBI, FII/DII, results, SEBI, crude, global), ranked HIGH/MEDIUM/LOW impact and labelled SPECULATIVE / UNCONFIRMED / PRIMARY-SOURCE?. |
+| `/india-trader-ai:india-options` | Expiries, option chain, **ITM3 to OTM3 ladder** for calls and puts: premium, intrinsic vs time value, IV, delta, gamma, vega, theta per lot, cost per lot, breakeven; ATM straddle, PCR, OI walls, max pain, Black-Scholes calculator, spread / straddle / condor payoff. |
+| `/india-trader-ai:india-plan` | Stop and target on the premium, reward:risk, lots sized to your max loss (charges included), estimated brokerage and statutory charges, PASS/BLOCK against your limits, expiry and physical-settlement warnings, a manual order ticket. |
+| `/india-trader-ai:india-timemachine` | 10,000 Monte Carlo sessions plus a replay of past sessions, repricing the option every 5 minutes: share of paths hitting target first, stop first, or neither; what-if grid for spot move x time x IV. |
+
+## Example workflow
+
+```text
+/india-trader-ai:india-scanner      scan Bank Nifty stocks for opening-range breakouts at 10:15
+/india-trader-ai:india-news         news on HDFC Bank and SBI in the last 12 hours
+/india-trader-ai:india-options      Nifty weekly expiry: show the ITM3 to OTM3 call ladder
+/india-trader-ai:india-plan         plan a Nifty 25800 CE buy at 48 with stop 36, my max loss is Rs 1,000
+/india-trader-ai:india-timemachine  what are the odds that trade hits 72 before 36?
+```
+
+Then you decide, and place any order yourself in your broker's app.
+
+## How it works (and what must be installed)
+
+The skills are instructions for Claude. The Python in `scripts/` does the arithmetic (Black-Scholes, lot sizing,
+expiry rules, simulation). **Python does not run by itself**: Claude runs it through its Bash tool, and Claude
+Code asks your permission first.
+
+- **Needed for the calculations:** Python 3.8 or newer on your PATH. Nothing to `pip install` (standard library
+  only). macOS/Linux use `python3`; on Windows Claude tries `python` and `py -3`.
+- **Needed for live data:** internet access. Without it the tools say so and the offline modes still work.
+- **If Python is missing:** Claude must say so and must not pretend the numbers came from the tool.
+
+Files the tools create (chain, watchlist, order ticket, day limits) go in a `trader/` folder in the folder where
+you started Claude. Set `TRADER_DIR` to move it.
+
+## Data sources
+
+| Data | Source | Label |
 | --- | --- | --- |
-| `/india-scanner` | Chart Scanner | Nifty 50 / Bank Nifty / F&O stocks: 20-day breakout, 20-DMA reclaim, oversold, 15-minute opening-range breakout from 09:15 IST. |
-| `/india-news` | News Monitor | Google News (India) headlines for the index or your stocks, tagged RBI / results / FII / crude / global / SEBI / USFDA / ban, only what is new. |
-| `/india-options` | Options Desk | Expiries, option chain (NSE, NSE CSV, or offline Black-Scholes model), **ITM3 to OTM3 ladder** for calls and puts with premium, intrinsic vs time value, IV, delta, theta per lot per day, cost per lot and breakeven; ATM straddle, PCR, OI walls, max pain; Black-Scholes calculator; expiry payoff for spreads, straddles and condors. |
-| `/india-plan` | Planner + Risk | Stop and target on the premium, lots sized to your max loss (charges included), PASS or BLOCK against your limits, entry window, holidays, expiry-day and physical-settlement warnings, estimated charges, a manual order ticket. |
-| `/india-timemachine` | Time Machine | 10,000 simulated sessions plus a replay of every past session on today's contract, repricing the option each 5 minutes so theta is included: odds of target first, stop first, or neither. |
+| Option chain | NSE website, or the CSV you download from NSE's option-chain page | LIVE/near-live, or SNAPSHOT |
+| Option chain (offline) | Black-Scholes model | THEORETICAL, not quotes |
+| Prices and bars | Yahoo Finance (unofficial, free) | HISTORICAL / possibly delayed |
+| News | Google News India (RSS) | headlines as published, IST |
+| Lot sizes, expiry days, hours | `scripts/india-common/data/instruments.json` | dated and sourced (see below) |
+| Trading holidays | `scripts/india-common/data/holidays.json` | NSE circular, 2027 not yet shipped |
+| Index members | `universe.json` | SNAPSHOT typed from memory: verify |
 
-## Install
+**Contract rules are dated.** Lot sizes (Nifty 65, Bank Nifty 30, FinNifty 60, Midcap Nifty 120, Sensex 20),
+expiry days (Nifty weekly Tuesday, Sensex weekly Thursday, others monthly) and the 7 Dec 2026 hours change were
+checked on 2026-12-21 from exchange/broker summaries. Every tool prints that as-of date and its sources, and
+flags it STALE after 30 days. The exchanges revise these: confirm on the NSE/BSE circular or with your broker.
+One source says the Sensex lot becomes 25 from the Jan 2027 contracts. Charge rates (STT, exchange, stamp) are
+estimates: use your broker's calculator.
 
-Copy **all** the `india-*` folders together (they share `india-common/`):
+## Configuration
 
-```
-cp -r india-* ~/.claude/skills/            # Claude Code, global
-# or as a project: copy them into <repo>/.claude/skills/
-```
+Create `trader/config.json` in your working folder to set your own limits (these are the defaults; replace them
+with yours):
 
-Claude.ai: upload each `india-*` skill, keep `india-common` beside them. No skills support at all?
-Paste a `SKILL.md` into a chat and it works as a mode; you lose the Python tools.
-
-Everything lands in a `trader/` folder in your working directory (override with `TRADER_DIR`).
-
-## A session
-
-```
-/india-scanner        scan.py orb --universe banknifty --at 10:15
-/india-news           news.py --symbols HDFCBANK SBIN
-/india-options        options.py expiries NIFTY
-                      options.py chain NIFTY --source csv --csv oc.csv --spot 25728.55
-                      options.py ladder -n 3        # ITM3 ... ATM ... OTM3, calls and puts
-                      options.py summary            # straddle, PCR, OI walls, max pain
-/india-plan           plan.py size --index NIFTY --kind CE --strike 25800 --expiry 2026-12-22 \
-                          --spot 25728 --entry 48 --stop 36 --rr 2 --commit
-/india-timemachine    timemachine.py --index NIFTY --kind CE --strike 25800 --expiry 2026-12-22 \
-                          --entry 48 --stop 36 --target 72 --start 10:20
+```json
+{"capital": 100000, "max_loss_per_trade": 1000, "daily_loss_limit": 2000, "max_trades_per_day": 3,
+ "min_reward_risk": 1.5, "position_cap_pct": 50, "entry_start": "09:30", "entry_end": "14:30",
+ "flat_by": "15:15", "min_premium": 5.0, "rate": 0.06}
 ```
 
-Then you decide, and place the order yourself in your broker's app.
+Override a lot size or expiry day in `trader/instruments.json`, and add holidays in `trader/holidays.json`
+(`{"2027": ["YYYY-MM-DD"]}`).
 
-## India specifics built in (checked 2026-12-21; exchanges revise these)
+## Testing
 
-- Lots: Nifty 65, Bank Nifty 30, FinNifty 60, Midcap Nifty 120, Sensex 20.
-- Expiries: Nifty weekly on **Tuesday**, Sensex weekly on **Thursday**, Bank Nifty / FinNifty /
-  Midcap Nifty **monthly only** (last Tuesday). An expiry on a holiday moves to the previous trading day.
-- From 7 Dec 2026: F&O trades till 15:45; index contracts expiring that day stop at 15:30 and settle on
-  the 15:00 to 15:30 VWAP; the cash market has a 10-minute closing auction (15:30 to 15:40).
-- Index options are European and cash-settled. **Stock options are physically settled.**
-- One source says the Sensex lot becomes 25 from the Jan 2027 contracts; confirm with the BSE circular.
-- 2027 holidays are not shipped: add them to `trader/holidays.json` once NSE publishes the list.
-
-Override any lot, step or expiry day in `trader/instruments.json`; set your own limits in
-`trader/config.json` (see `india-plan/SKILL.md`).
-
-## Honest limits
-
-- **Live data paths are untested against the real sites.** The build environment could not reach
-  nseindia.com, Yahoo or Google News, so those fetchers (NSE option chain, Yahoo bars, Google News RSS,
-  NSE F&O lot file) are written to the known formats but not exercised live. Everything else (expiry
-  rules, Black-Scholes, ITM/ATM/OTM labels, CSV parsing, sizing, the simulator, news tags, scanner
-  rules) is covered by 50 offline tests. If a fetcher breaks, tell Claude what it printed.
-- **NSE blocks scripts often.** The reliable route is NSE's own CSV download from its option-chain page
-  (`--source csv`). `--source model` is a theoretical chain for learning, labelled as such.
-- **Yahoo is free and unofficial**: it can lag, skip bars or rate-limit.
-- **Index lists are a snapshot** typed from memory. Verify before relying on them.
-- **The Time Machine holds IV constant** and ignores gaps, spreads and charges.
-- **Charges are an estimate.** STT and exchange rates change: check your broker's calculator.
-- **Margin is not modelled.** Selling options is not sized here at all.
-
-## Fine print
-
-**Not investment advice, and not SEBI-registered research or advice.** This is software that reads
-public data and does arithmetic. It cannot see the future. F&O is high risk: SEBI's own studies found
-that most individual F&O traders lose money. You can lose more than you expect, quickly. Decide for
-yourself and talk to a SEBI-registered adviser if you need advice. Not tax advice either: F&O income is
-business income under Indian tax rules, so talk to a chartered accountant.
-
-## Tests
-
-```
-python3 -m unittest discover -s tests -v
+```bash
+python3 -m unittest discover -s tests -v         # offline tests, no network
+claude plugin validate .                          # the official manifest and layout check
 ```
 
-## Files
+Results from the last run are in [TEST_REPORT.md](TEST_REPORT.md).
 
-```
-india-common/       inlib.py (calendar, expiries, Black-Scholes, fetchers), data/{instruments,holidays,universe}.json
-india-scanner/      SKILL.md, scan.py
-india-news/         SKILL.md, news.py
-india-options/      SKILL.md, options.py
-india-plan/         SKILL.md, plan.py
-india-timemachine/  SKILL.md, timemachine.py
-tests/              test_all.py (offline)
+## Repository layout
+
+```text
+.claude-plugin/plugin.json, marketplace.json
+skills/india-scanner|news|options|plan|timemachine/SKILL.md
+scripts/india-common/ (inlib.py, data/*.json)   scripts/india-*/ (scan.py, news.py, options.py, plan.py, timemachine.py)
+tests/    assets/icon.png    README.md    LICENSE    TEST_REPORT.md
 ```
 
-MIT. Change it however you like.
+## Known limitations
+
+- **Live fetchers are not proven against the live sites.** NSE, Yahoo and Google News could not be reached from
+  the build environment, so those fetchers follow the known formats but were not exercised live. NSE often
+  blocks scripts: the CSV route (`--source csv`) is the dependable one. If a fetcher fails, Claude should say
+  so rather than fill in numbers.
+- **Option history is modelled.** The Time Machine reprices real past *underlying* paths with Black-Scholes; it
+  has no real historical option quotes. IV is held constant. No gaps, spreads, slippage or charges.
+- **Simulation percentages are frequencies in a model**, not probabilities of what will happen.
+- **Buying options only.** Selling and spreads are not sized; margin is not modelled.
+- **News labels are heuristics**, not fact checks. Nothing is "verified" until the primary source is opened.
+- **Windows:** checked statically (ASCII source, explicit encodings, no POSIX-only calls, no tzdata needed) but
+  not executed on Windows in the build environment.
+- **Slash commands are prefixed** (`/india-trader-ai:india-options`) by Claude Code's design.
+
+## Risk disclosure
+
+Trading derivatives is high risk. SEBI's own studies found that most individual F&O traders lose money. Options
+can expire worthless, short options can lose far more than the premium, and a stop-loss does not protect against
+gaps or fast markets. This plugin is educational analysis software. It is **not** investment advice, not
+SEBI-registered research or advice, and not a recommendation to buy or sell anything. Simulations are not
+predictions or guarantees. You alone decide and bear the result; consult a SEBI-registered adviser if you need
+advice. F&O profits and losses are taxed as business income: ask a chartered accountant.
+
+MIT licensed.

@@ -35,6 +35,7 @@ DEFAULT_CONFIG = {
     "entry_end": "14:30",         # none after this
     "flat_by": "15:15",           # square off by this time (IST)
     "min_premium": 5.0,           # below this a warning: lottery ticket
+    "costs_as_of": "rates below are ESTIMATES from web sources read 2026-12-21; they change: use your broker's charge calculator",
     # Rough cost model. Rates change: confirm with your broker's charge calculator.
     "costs": {
         "brokerage_per_order": 20.0,
@@ -105,6 +106,31 @@ def instruments():
     base = jload(os.path.join(DATA, "instruments.json"), {}) or {}
     base.update(jload(tpath("instruments.json"), {}) or {})
     return base
+
+
+def rules_meta():
+    m = jload(os.path.join(DATA, "instruments.json"), {}) or {}
+    return m.get("_as_of"), m.get("_sources", [])
+
+
+def rules_banner(today=None):
+    """One line saying where the lot/expiry rules came from and how old they are."""
+    as_of, srcs = rules_meta()
+    today = today or now_ist().date()
+    if not as_of:
+        return "Contract rules: no 'as of' date recorded. VERIFY lot sizes and expiry days with the exchange."
+    try:
+        age = (today - date.fromisoformat(as_of)).days
+    except ValueError:
+        age = None
+    msg = "Contract rules (lot sizes, expiry days) as of %s" % as_of
+    if srcs:
+        msg += ", from: " + "; ".join(srcs)
+    if age is not None and age > 30:
+        msg += ". STALE (%d days old): verify with the current NSE/BSE circular before relying on it." % age
+    else:
+        msg += ". The exchanges revise these: confirm before trading."
+    return msg
 
 
 def fno_lots():
