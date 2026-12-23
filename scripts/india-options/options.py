@@ -174,6 +174,8 @@ def cmd_chain(a):
         source = "model"
 
     if spot is None:
+        if a.source in ("csv", "model"):
+            sys.exit("Offline CSV/model mode requires explicit --spot; no network fallback.")
         if inst.get("yahoo"):
             try:
                 spot = yahoo_bars(inst["yahoo"], "1d", "5d")[-1]["c"]

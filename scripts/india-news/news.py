@@ -67,6 +67,8 @@ def feed_url(query, hours):
 
 def parse_rss(xml_text):
     root = ET.fromstring(xml_text)
+    if root.tag != "rss" or root.find("channel") is None:
+        raise ValueError("not an RSS feed")
     out = []
     for it in root.iter("item"):
         title = (it.findtext("title") or "").strip()
@@ -94,19 +96,30 @@ def main(argv=None):
     p.add_argument("--all", action="store_true", help="include items already shown")
     p.add_argument("--dry-run", action="store_true", help="don't update the seen-list")
     p.add_argument("--limit", type=int, default=15)
+    p.add_argument("--rss-file", help="offline user-supplied RSS XML snapshot")
     a = p.parse_args(argv)
 
     state_path = tpath("state", "news_in.json")
     seen = set((jload(state_path, {}) or {}).get("seen", []))
     queries = [("MARKET", a.query)] + [(s.upper(), '%s stock NSE' % s) for s in (a.symbols or [])]
+    if a.rss_file:
+        queries = [("RSS SNAPSHOT", None)]
+    succeeded = 0
+    failed = 0
     cutoff = now_ist() - timedelta(hours=a.hours)
     new_seen = set(seen)
 
     for label, q in queries:
         try:
-            items = fetch(q, a.hours)
+            if a.rss_file:
+                with open(a.rss_file, encoding="utf-8-sig") as f:
+                    items = parse_rss(f.read())
+            else:
+                items = fetch(q, a.hours)
+            succeeded += 1
         except Exception as e:  # noqa: BLE001
-            print("[%s] feed failed: %s" % (label, e))
+            failed += 1
+            print("[%s] feed UNAVAILABLE: %s" % (label, e), file=sys.stderr)
             continue
         items = [i for i in items if i["when"] is None or i["when"] >= cutoff]
         items.sort(key=lambda i: i["when"] or cutoff, reverse=True)
@@ -124,9 +137,14 @@ def main(argv=None):
         if not fresh:
             print("nothing new")
 
+    if not succeeded:
+        sys.exit("DATA UNAVAILABLE: no news feed could be read; no conclusion about headlines.")
+    if failed:
+        print("PARTIAL: %d feeds unavailable; coverage incomplete." % failed)
     exp = upcoming_expiries("NIFTY", n=1)[0]["date"]
     print("\nEvent calendar: next Nifty weekly expiry %s; Sensex weekly is Thursday; Bank Nifty is monthly only." % exp)
-    print("DATA: headlines from Google News (India edition), as published; times are IST. Impact (HIGH/MEDIUM/LOW) "
+    print("DATA: %s; times are IST. Impact (HIGH/MEDIUM/LOW) " %
+          ("SNAPSHOT/OFFLINE user-supplied RSS XML (not live)" if a.rss_file else "headlines from Google News (India edition), as published") +
           "comes from keyword tags. SPECULATIVE / UNCONFIRMED / PRIMARY-SOURCE? are wording-and-publisher "
           "heuristics, NOT fact checks: open the story, and for exchange or regulator news open the primary "
           "filing, before calling anything verified.")

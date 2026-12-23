@@ -10,7 +10,7 @@ from datetime import datetime, time as dtime
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "india-common"))
 from inlib import (DATA, fetch_fno_lots, instrument, jload, jsave, mean, now_ist, table,  # noqa: E402
-                   tpath, yahoo_bars)
+                   tpath, yahoo_bars, read_bars_csv)
 
 
 def to_yahoo(sym):
@@ -176,7 +176,12 @@ def orb_status(bars, at=None, minutes=15):
 
 def cmd_universe(a):
     if a.name == "fno":
-        lots = fetch_fno_lots()
+        try:
+            lots = fetch_fno_lots()
+        except Exception as e:
+            sys.exit("DATA UNAVAILABLE: NSE F&O list fetch failed: %s" % e)
+        if not lots:
+            sys.exit("DATA UNAVAILABLE: NSE returned no valid lot sizes")
         jsave(tpath("state", "fno_lots.json"), lots)
         print("saved %d F&O underlyings with lot sizes -> %s" % (len(lots), tpath("state", "fno_lots.json")))
     else:
@@ -186,42 +191,54 @@ def cmd_universe(a):
 
 
 def _each(symbols, fn, sleep):
-    rows = []
+    rows, errors = [], []
     for s in symbols:
         try:
             r = fn(s)
             if r:
                 rows.append(r)
         except Exception as e:  # noqa: BLE001
+            errors.append(s)
             print("  skip %s: %s" % (s, e), file=sys.stderr)
         time.sleep(sleep)
-    return rows
+    if errors:
+        print("PARTIAL: %d of %d symbols unavailable" % (len(errors), len(symbols)), file=sys.stderr)
+    if not symbols or len(errors) == len(symbols):
+        sys.exit("DATA UNAVAILABLE: no symbols could be evaluated; watchlist not overwritten")
+    return rows, errors
 
 
 def cmd_daily(a):
     syms = load_universe(a.universe, a.symbols, a.file)
 
     def one(s):
-        r = daily_setups(yahoo_bars(to_yahoo(s), "1d", "6mo"))
+        bars = read_bars_csv(a.bars_csv, s, daily=True) if a.bars_csv else yahoo_bars(to_yahoo(s), "1d", "6mo")
+        r = daily_setups(bars)
+        if r is None:
+            raise ValueError("insufficient daily bars (need 25)")
         if not r or (not r[0] and not a.all):
             return None
         d = {"symbol": s, "setups": ",".join(r[0]) or "-", "n": len(r[0])}
         d.update(r[1])
+        d["bar_asof"] = bars[-1]["t"].isoformat()
         lv = d.get("levels") or {}
         d.update(side=lv.get("side", "-"), entry=lv.get("entry", "-"), stop=lv.get("stop", "-"),
                  target=lv.get("target", "-"))
         return d
 
-    rows = sorted(_each(syms, one, a.sleep), key=lambda r: (-r["n"], r["symbol"]))
+    rows, errors = _each(syms, one, 0 if a.bars_csv else a.sleep)
+    rows.sort(key=lambda r: (-r["n"], r["symbol"]))
     jsave(tpath("watchlist.json"), {"asof": now_ist().isoformat(timespec="seconds"), "kind": "daily",
-                                    "items": rows})
+                                    "items": rows, "unavailable": errors, "source": "csv" if a.bars_csv else "yahoo"})
     print("%d of %d symbols have a setup -> %s" % (len(rows), len(syms), tpath("watchlist.json")))
     print(table(rows, [("symbol", "symbol", 12, "l"), ("setups", "setups", 28, "l"), ("structure", "structure", 9, "l"),
                        ("close", "close", 10, "r"), ("chg%", "chg_pct", 6, "r"), ("RSI", "rsi", 5, "r"),
                        ("vol x", "vol_ratio", 6, "r"), ("side", "side", 5, "l"), ("entry", "entry", 10, "r"),
                        ("stop", "stop", 10, "r"), ("target", "target", 10, "r")]))
-    print("DATA: HISTORICAL daily bars from Yahoo Finance (unofficial, can lag or skip; last bar may be a "
-          "partial session if run during market hours).")
+    print("DATA: " + ("SNAPSHOT/HISTORICAL user-provided CSV (not live)." if a.bars_csv else
+          "HISTORICAL daily bars from Yahoo Finance (unofficial, can lag or skip; last bar may be partial)."))
+    for row in rows:
+        print("%s bar as of %s" % (row["symbol"], row["bar_asof"]))
     print("Levels are ILLUSTRATIVE from the rule (entry = last close, stop = 1.5 x ATR14, target = 2R), not a "
           "recommendation. Structure: bullish/bearish/sideways from swing highs/lows and the 20/50-day averages.")
     print("Setups are leads to look at, not signals to act on.")
@@ -232,27 +249,32 @@ def cmd_orb(a):
     at = datetime.strptime(a.at, "%H:%M").time() if a.at else None
 
     def one(s):
-        r = orb_status(yahoo_bars(to_yahoo(s), "5m", "5d"), at, a.minutes)
+        bars = read_bars_csv(a.bars_csv, s) if a.bars_csv else yahoo_bars(to_yahoo(s), "5m", "5d")
+        r = orb_status(bars, at, a.minutes)
         if not r:
-            return None
+            raise ValueError("no usable intraday bars")
+        r["bar_asof"] = bars[-1]["t"].isoformat()
         if r["state"] in ("waiting", "range still forming") and not a.all:
             return None
         r["symbol"] = s
         return r
 
-    rows = _each(syms, one, a.sleep)
+    rows, errors = _each(syms, one, 0 if a.bars_csv else a.sleep)
     for r in rows:
         r.setdefault("time", "-"); r.setdefault("price", "-"); r.setdefault("over_pct", "-")
         r.setdefault("or_high", "-"); r.setdefault("or_low", "-")
         r.setdefault("stop", "-"); r.setdefault("target", "-")
     jsave(tpath("watchlist.json"), {"asof": now_ist().isoformat(timespec="seconds"), "kind": "orb",
-                                    "items": rows})
+                                    "items": rows, "unavailable": errors, "source": "csv" if a.bars_csv else "yahoo"})
     print("%d triggers -> %s" % (len(rows), tpath("watchlist.json")))
     print(table(rows, [("symbol", "symbol", 12, "l"), ("state", "state", 14, "l"), ("OR high", "or_high", 9, "r"),
                        ("OR low", "or_low", 9, "r"), ("time", "time", 5, "r"), ("price", "price", 9, "r"),
                        ("beyond%", "over_pct", 8, "r"), ("stop", "stop", 9, "r"), ("target", "target", 9, "r")]))
-    print("DATA: HISTORICAL/possibly delayed 5-minute bars from Yahoo Finance; confirm against your broker. "
-          "Stop = opening-range midpoint, target = 2R: illustrative, not a recommendation.")
+    print("DATA: " + ("SNAPSHOT/HISTORICAL user-provided CSV (not live)." if a.bars_csv else
+          "HISTORICAL/possibly delayed 5-minute bars from Yahoo Finance; confirm against your broker."))
+    for row in rows:
+        print("%s bar as of %s" % (row["symbol"], row["bar_asof"]))
+    print("Stop = opening-range midpoint, target = 2R: illustrative, not a recommendation.")
     print("A SHORT trigger on an index/stock is a bearish read: this pack's planner only sizes BUYING "
           "calls/puts, so you'd look at puts for it.")
 
@@ -267,6 +289,7 @@ def main(argv=None):
         s.add_argument("--universe", default="nifty50"); s.add_argument("--symbols", nargs="*")
         s.add_argument("--file"); s.add_argument("--all", action="store_true")
         s.add_argument("--sleep", type=float, default=0.4)
+        s.add_argument("--bars-csv", help="offline OHLCV snapshot with symbol and timestamp")
         if n == "orb":
             s.add_argument("--at", help="evaluate as of HH:MM IST"); s.add_argument("--minutes", type=int, default=15)
         s.set_defaults(f=f)

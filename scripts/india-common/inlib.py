@@ -436,3 +436,44 @@ def table(rows, cols):
     for r in rows:
         lines.append("  ".join(cell(r.get(k), w, a) for _, k, w, a in cols))
     return "\n".join(lines)
+
+
+def read_bars_csv(path, symbol, daily=False):
+    """Read user-provided OHLCV snapshot; never invent missing observations."""
+    bars = []
+    timestamps = set()
+    fields = {"symbol", "timestamp", "open", "high", "low", "close", "volume"}
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        if not fields.issubset(reader.fieldnames or []):
+            raise ValueError("CSV requires symbol,timestamp,open,high,low,close,volume")
+        for row in reader:
+            if row["symbol"].strip().upper() != symbol.upper():
+                continue
+            raw = row["timestamp"].strip()
+            if daily and len(raw) == 10:
+                t = datetime.combine(date.fromisoformat(raw), dtime(0), IST)
+            else:
+                t = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if t.tzinfo is None:
+                    raise ValueError("timestamps must include a timezone offset")
+                t = t.astimezone(IST)
+            if t in timestamps:
+                raise ValueError("duplicate timestamp for %s: %s" % (symbol, raw))
+            if not daily and (t.minute % 5 or t.second or t.microsecond):
+                raise ValueError("intraday timestamps must align to five-minute bars")
+            o, h, l, c, v = (float(row[k]) for k in ("open", "high", "low", "close", "volume"))
+            if not all(math.isfinite(x) for x in (o, h, l, c, v)):
+                raise ValueError("non-finite OHLCV")
+            if min(o, h, l, c) <= 0 or l > min(o, c) or h < max(o, c) or v < 0:
+                raise ValueError("invalid OHLCV")
+            timestamps.add(t)
+            bars.append({"t": t, "o": o, "h": h, "l": l, "c": c, "v": v})
+    if not bars:
+        raise ValueError("no CSV rows for %s" % symbol)
+    bars.sort(key=lambda b: b["t"])
+    if not daily:
+        for prev, nxt in zip(bars, bars[1:]):
+            if prev["t"].date() == nxt["t"].date() and nxt["t"] - prev["t"] != timedelta(minutes=5):
+                raise ValueError("missing five-minute bars inside a session; do not interpolate")
+    return bars

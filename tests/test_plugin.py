@@ -102,18 +102,19 @@ class Skills(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
 
     def test_referenced_scripts_exist(self):
-        pat = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/(scripts/[A-Za-z0-9_./-]+\.py)")
+        pat = re.compile(r"\$\{SKILL_DIR\}/(scripts/[A-Za-z0-9_./-]+\.py)")
         seen = 0
         for f in glob.glob(os.path.join(ROOT, "skills", "*", "SKILL.md")):
             for rel in pat.findall(read(f)):
                 seen += 1
-                self.assertTrue(os.path.isfile(os.path.join(ROOT, rel)), "%s references missing %s" % (f, rel))
+                self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(f), rel)), "%s references missing %s" % (f, rel))
         self.assertGreater(seen, 15)
 
-    def test_no_stale_skill_dir_variable(self):
-        # skills live apart from scripts/, so ${CLAUDE_SKILL_DIR}/x.py would point at nothing
+    def test_no_claude_specific_path_variable(self):
+        # Chat installs may not expose any Claude-specific path variable.
         for f in glob.glob(os.path.join(ROOT, "skills", "*", "SKILL.md")):
             self.assertNotIn("CLAUDE_SKILL_DIR", read(f))
+            self.assertNotIn("CLAUDE_PLUGIN_ROOT", read(f))
 
     def test_documented_flags_exist_in_scripts(self):
         flag = re.compile(r"(?<![\w-])--[a-z][a-z-]+")

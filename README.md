@@ -1,6 +1,6 @@
 # India Trader AI
 
-A Claude Code plugin for the Indian market: NSE and BSE, Nifty, Bank Nifty, FinNifty, Midcap Nifty, Sensex and
+A Claude Web/Desktop and Claude Code skill package (v1.2.0; cloud compatibility requires installation testing) for the Indian market: NSE and BSE, Nifty, Bank Nifty, FinNifty, Midcap Nifty, Sensex and
 F&O options, with an ITM / ATM / OTM view of every strike. Inspired by the US
 [day-trader-skill](https://github.com/Jakeschincariol/day-trader-skill), rebuilt for India: lots instead of
 shares, weekly and monthly expiries, rupees, IST, NSE/BSE holidays, STT and the 15:45 F&O close.
@@ -8,7 +8,26 @@ shares, weekly and monthly expiries, rupees, IST, NSE/BSE holidays, STT and the 
 **It analyses. It never places orders**, has no broker connection and holds no keys.
 **Not SEBI-registered investment advice.** See [Risk disclosure](#risk-disclosure).
 
-## Install (3 steps)
+## Update or install on Claude Web / Desktop
+
+1. Back up any local changes. Update the GitHub repository using this release; the marketplace name and plugin
+   name stay the same. In GitHub Desktop, create a new branch from main, copy the extracted repository contents
+   (including .claude-plugin and .gitignore) over your clone, commit and push, then review and merge the PR.
+2. In Claude, update/sync the existing Trade-Ai marketplace (or remove and re-add the plugin if no update is
+   offered). Confirm the version is 1.2.0, then start a new conversation.
+3. Ask Claude to load each skill and run its bundled scripts/india-common/diagnose.py with an actual path.
+   A skill listing alone is not evidence of execution. Test with the offline commands below first.
+4. If the marketplace still exposes only SKILL.md, disable the marketplace version to avoid duplicate skills.
+   Extract the separate individual skill ZIP bundle, then upload each of its five ZIPs via Plugins > Add >
+   Upload plugin (or Customize > Skills > Upload a skill, depending on the interface). Do not upload the
+   outer ZIP that contains the five individual ZIPs. Enable code execution and start a fresh chat.
+
+Custom skills with scripts/resources and ZIP upload are documented by Anthropic:
+https://support.claude.com/en/articles/12512198-how-to-create-custom-skills
+and https://support.claude.com/en/articles/12512180-use-skills-in-claude .
+Neither a successful upload nor the local tests guarantee cloud execution or network access.
+
+## Install in Claude Code (3 steps)
 
 1. Install [Claude Code](https://code.claude.com) and open it in any folder (type `claude` in a terminal).
 2. Register this marketplace, then install the plugin:
@@ -61,17 +80,43 @@ Then you decide, and place any order yourself in your broker's app.
 
 ## How it works (and what must be installed)
 
-The skills are instructions for Claude. The Python in `scripts/` does the arithmetic (Black-Scholes, lot sizing,
-expiry rules, simulation). **Python does not run by itself**: Claude runs it through its Bash tool, and Claude
-Code asks your permission first.
+Each skill now contains its own `scripts/<skill>/` executable and `scripts/india-common/` utilities and
+data. They are synchronized from the canonical root `scripts/` implementation with `python tools/build_skills.py`.
+No Claude-specific environment variable is required. Claude must locate the loaded SKILL.md directory and
+invoke the real script path with the available code-execution tool.
 
-- **Needed for the calculations:** Python 3.8 or newer on your PATH. Nothing to `pip install` (standard library
-  only). macOS/Linux use `python3`; on Windows Claude tries `python` and `py -3`.
-- **Needed for live data:** internet access. Without it the tools say so and the offline modes still work.
-- **If Python is missing:** Claude must say so and must not pretend the numbers came from the tool.
+- Python 3.8+, standard library only. No pip installation.
+- Internet access is needed for live data; policy restrictions cannot be bypassed by this package.
+- Keep a consistent writable working directory or set TRADER_DIR to one common absolute writable directory
+  so tools share state. Cloud files may disappear between sessions.
+- Do not run the planner's --commit or record commands without explicit user consent.
 
-Files the tools create (chain, watchlist, order ticket, day limits) go in a `trader/` folder in the folder where
-you started Claude. Set `TRADER_DIR` to move it.
+### Offline capabilities
+
+| Skill | Offline path |
+| --- | --- |
+| Scanner | Built-in index universe snapshots; daily/ORB via user-supplied OHLCV CSV |
+| News | User-provided RSS XML; an empty or failed feed is not evidence of no news |
+| Options | NSE CSV snapshot with explicit spot, or theoretical model with explicit spot/IV |
+| Planner | User-supplied inputs and risk limits; no orders |
+| Time Machine | User-provided historical 5-minute OHLCV CSV or explicitly synthetic model |
+
+CSV header: `symbol,timestamp,open,high,low,close,volume`. Use ISO-8601 timestamps with explicit
+timezone offsets (daily data also accepts YYYY-MM-DD); five-minute bar start times for intraday inputs.
+Use the same symbol string as the command and real data from an authorized source; the package does not
+authenticate the export or prove its completeness. Never label user snapshots or model output LIVE.
+The scanner's --bars-csv and Time Machine's --source csv --bars-csv are new in v1.2.0; news uses --rss-file.
+
+### Diagnostic prompt for Claude
+
+> Load each India Trader AI skill in turn. Find the actual directory of its SKILL.md; inspect the bundled
+> script and data paths inside that directory. Run scripts/india-common/diagnose.py via Python using its
+> absolute path and run the skill's own executable with --help. Use only India Trader AI files. Report
+> actual exit codes and stdout; do not fabricate outputs. Do not run live fetches yet. Then test an offline
+> model option chain from explicitly hypothetical numbers. Report if resources are still missing.
+
+For local development, run `python scripts/india-common/diagnose.py` from the repo root. With --network
+it checks HTTP reachability of official data hosts, not API correctness or price freshness.
 
 ## Data sources
 
@@ -79,8 +124,8 @@ you started Claude. Set `TRADER_DIR` to move it.
 | --- | --- | --- |
 | Option chain | NSE website, or the CSV you download from NSE's option-chain page | LIVE/near-live, or SNAPSHOT |
 | Option chain (offline) | Black-Scholes model | THEORETICAL, not quotes |
-| Prices and bars | Yahoo Finance (unofficial, free) | HISTORICAL / possibly delayed |
-| News | Google News India (RSS) | headlines as published, IST |
+| Prices and bars | Yahoo Finance (unofficial, free), or user OHLCV CSV | HISTORICAL / possibly delayed / SNAPSHOT |
+| News | Google News India (RSS), or user RSS XML | headlines as published, IST / SNAPSHOT |
 | Lot sizes, expiry days, hours | `scripts/india-common/data/instruments.json` | dated and sourced (see below) |
 | Trading holidays | `scripts/india-common/data/holidays.json` | NSE circular, 2027 not yet shipped |
 | Index members | `universe.json` | SNAPSHOT typed from memory: verify |
@@ -108,6 +153,9 @@ Override a lot size or expiry day in `trader/instruments.json`, and add holidays
 
 ## Testing
 
+Run `python tools/build_skills.py` after changing canonical scripts. Generate individual ZIPs with
+`python tools/build_skills.py --zip-dir dist`. The tests ensure each packaged copy is synchronized.
+
 ```bash
 python3 -m unittest discover -s tests -v         # offline tests, no network
 claude plugin validate .                          # the official manifest and layout check
@@ -119,9 +167,9 @@ Results from the last run are in [TEST_REPORT.md](TEST_REPORT.md).
 
 ```text
 .claude-plugin/plugin.json, marketplace.json
-skills/india-scanner|news|options|plan|timemachine/SKILL.md
+skills/<skill>/SKILL.md, scripts/<skill>/, scripts/india-common/ (self-contained copies)
 scripts/india-common/ (inlib.py, data/*.json)   scripts/india-*/ (scan.py, news.py, options.py, plan.py, timemachine.py)
-tests/    assets/icon.png    README.md    LICENSE    TEST_REPORT.md
+tools/build_skills.py    tests/    assets/icon.png    README.md    LICENSE    TEST_REPORT.md
 ```
 
 ## Known limitations
