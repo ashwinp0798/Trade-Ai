@@ -11,30 +11,29 @@ strike side by side in rupees per lot.
 
 ## How to run it (read this first)
 
-The Python in `scripts/` is supporting code. It does NOT run by itself: you run it with the Bash tool, and
-the user will see a permission prompt. Prerequisites: Python 3.8+ on PATH (`python3` on macOS/Linux; on
-Windows try `python` or `py -3`), nothing to pip install, and internet access only for live data.
+This skill includes its own executable and shared data. It does NOT run by itself: use the available Python/code execution tool (Bash when available). Python 3.8+ is required; no pip packages. Live fetches require permitted internet access.
 
-1. Check Python once: `python3 --version` (then `python --version`, then `py -3 --version`).
-2. Run the tool with the real path, quoted because Windows paths can contain spaces.
-3. Report the tool's output as it printed it. Never edit its numbers or fill gaps from memory.
-4. If Python or the network is unavailable, SAY SO. Then either stop, or do the analysis by hand with web
-   search, and label every figure by source and time, mark hand calculations "approximate", and never present
-   them as tool output.
-5. Files the tools write go to `trader/` in the working directory (set `TRADER_DIR` to change it).
-
+1. Locate the actual directory containing this skill's loaded `SKILL.md` (whether installed from a marketplace, uploaded as a ZIP, or used from Claude Code). Its executable is `scripts/india-options/options.py` relative to that directory. Do not use another similarly named plugin or assume a fixed install path.
+2. Confirm the executable and `scripts/india-common/inlib.py` and `scripts/india-common/data/instruments.json` exist there. If not, report missing resources and stop; do not reconstruct the engine from memory. If the marketplace only exposes SKILL.md, use the individual self-contained skill ZIP from this release.
+3. Check Python once (`python3 --version`, or `python --version` / `py -3 --version` on Windows). Run `scripts/india-common/diagnose.py` from this skill using its real path for offline package checks; add `--network` only to test permitted connectivity.
+4. In the Bash examples below, set SKILL_DIR to the actual absolute skill directory first. If using another execution tool or PowerShell, substitute the real quoted executable path directly. No Claude-specific environment variable is required.
+5. Keep the same writable working directory across all five skills in a session, or set TRADER_DIR to the same absolute writable location for every invocation. The default is `trader/` under the working directory. Do not write state inside an installed skill. Cloud state may not survive a new conversation.
+6. Check the exit code, stderr and output. Report actual output; never fill gaps from memory or claim execution if no tool ran. A nonzero exit or unavailable source is not a successful live result. Never bypass network policy.
+7. Offline: use --source csv --csv FILE --spot X with a user-supplied snapshot or --source model --spot X --iv Y for THEORETICAL prices. Both need an explicit spot; never assume a quote or silently substitute model prices.
 
 ## Commands
 
+Replace YYYY-MM-DD with a verified contract expiry and example numbers with explicitly supplied or sourced inputs.
+
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/india-options/options.py" expiries NIFTY
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/india-options/options.py" chain NIFTY --source nse                # live from NSE (often blocked)
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/india-options/options.py" chain NIFTY --source csv --csv oc.csv --spot 25728.55
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/india-options/options.py" chain NIFTY --source model --spot 25728.55 --iv 13   # THEORETICAL
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/india-options/options.py" ladder -n 3 --greeks
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/india-options/options.py" summary
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/india-options/options.py" price --kind CE --spot 25728 --strike 25800 --expiry 2026-12-22 --iv 13 --index NIFTY
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/india-options/options.py" payoff --legs "BUY CE 25700 130; SELL CE 25900 60" --index NIFTY
+python3 "${SKILL_DIR}/scripts/india-options/options.py" expiries NIFTY
+python3 "${SKILL_DIR}/scripts/india-options/options.py" chain NIFTY --source nse                # live from NSE (often blocked)
+python3 "${SKILL_DIR}/scripts/india-options/options.py" chain NIFTY --source csv --csv oc.csv --spot 25728.55
+python3 "${SKILL_DIR}/scripts/india-options/options.py" chain NIFTY --source model --spot 25728.55 --iv 13   # THEORETICAL
+python3 "${SKILL_DIR}/scripts/india-options/options.py" ladder -n 3 --greeks
+python3 "${SKILL_DIR}/scripts/india-options/options.py" summary
+python3 "${SKILL_DIR}/scripts/india-options/options.py" price --kind CE --spot 25728 --strike 25800 --expiry YYYY-MM-DD --iv 13 --index NIFTY
+python3 "${SKILL_DIR}/scripts/india-options/options.py" payoff --legs "BUY CE 25700 130; SELL CE 25900 60" --index NIFTY
 ```
 
 Legs for `payoff`: `BUY|SELL CE|PE STRIKE PREMIUM [LOTS]`, separated by `;`. A straddle is a CE and a PE at the

@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, time as dtime
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "india-common"))
 from inlib import (IST, rules_banner, bs_price, config, implied_vol, instrument, jload, mean, now_ist,  # noqa: E402
-                   parse_hhmm, percentile, years_to, yahoo_bars)
+                   parse_hhmm, percentile, years_to, yahoo_bars, read_bars_csv)
 
 BAR_MIN = 5
 
@@ -178,7 +178,8 @@ def main(argv=None):
     p.add_argument("--start", help="entry time HH:MM IST (default now)")
     p.add_argument("--flat-by", help="default from config (15:15)")
     p.add_argument("--sims", type=int, default=10000); p.add_argument("--seed", type=int, default=1)
-    p.add_argument("--source", choices=["yahoo", "synthetic"], default="yahoo")
+    p.add_argument("--source", choices=["yahoo", "csv", "synthetic"], default="yahoo")
+    p.add_argument("--bars-csv", help="user-supplied historical 5-minute OHLCV CSV")
     p.add_argument("--vol", type=float, default=0.13, help="synthetic only: annual vol, e.g. 0.13")
     p.add_argument("--lot", type=int)
     p.add_argument("--scenarios", action="store_true", help="also print a spot-move / time / IV what-if grid")
@@ -199,10 +200,25 @@ def main(argv=None):
     if a.source == "yahoo":
         if not inst.get("yahoo"):
             sys.exit("no Yahoo symbol for %s: use --source synthetic" % inst["name"])
-        bars = yahoo_bars(inst["yahoo"], "5m", "60d")
+        try:
+            bars = yahoo_bars(inst["yahoo"], "5m", "60d")
+            if not bars:
+                raise ValueError("empty bar history")
+        except Exception as e:
+            sys.exit("DATA UNAVAILABLE: Yahoo fetch failed: %s. Provide historical CSV or explicitly use synthetic mode." % e)
         pool = returns_by_slot(bars)
         spot = a.spot or bars[-1]["c"]
         src = "%s 5-minute bars, %d sessions" % (inst["yahoo"], len({b["t"].date() for b in bars}))
+    elif a.source == "csv":
+        if not a.bars_csv or not a.spot:
+            sys.exit("--source csv needs --bars-csv FILE and explicit --spot")
+        try:
+            bars = read_bars_csv(a.bars_csv, a.index)
+            pool = returns_by_slot(bars)
+        except (OSError, ValueError) as e:
+            sys.exit("DATA UNAVAILABLE: invalid historical CSV: %s" % e)
+        spot = a.spot
+        src = "user CSV, %d sessions, %s to %s" % (len({b["t"].date() for b in bars}), bars[0]["t"], bars[-1]["t"])
     else:
         if not a.spot:
             sys.exit("--spot is required with --source synthetic")
@@ -216,9 +232,13 @@ def main(argv=None):
     prm = {"spot": spot, "strike": a.strike, "kind": a.kind, "expiry": expiry, "entry": a.entry,
            "stop": a.stop, "target": a.target, "iv": iv, "rate": cfg["rate"]}
     slots = slots_between(now, flat)
+    if a.sims <= 0 or not (0 < a.stop < a.entry < a.target):
+        sys.exit("Require positive simulations and 0 < stop < entry < target")
     if len(slots) < 2:
         sys.exit("less than two 5-minute bars left before %s" % flat.strftime("%H:%M"))
 
+    if a.source == "csv" and any(not pool.get("%02d:%02d" % (m // 60, m % 60)) for m in slots):
+        sys.exit("DATA UNAVAILABLE: CSV lacks observations for one or more requested 5-minute slots")
     mc = summarize(monte_carlo(pool, slots, now, prm, a.sims, a.seed), prm, lot)
     hs = replay(pool, slots, now, prm)
     print("%s %s %g %s   entry %.2f stop %.2f target %.2f   lot %d   IV %.1f%% (held constant)" % (
@@ -226,8 +246,8 @@ def main(argv=None):
     print("Spot %.2f   from %s to %s IST (%d bars)   data: %s" % (spot, now.strftime("%H:%M"),
                                                                flat.strftime("%H:%M"), len(slots), src))
     print("DATA LABEL: %s" % ("SIMULATED/OFFLINE (synthetic returns, not market history)" if a.source == "synthetic"
-                              else "HISTORICAL underlying bars (Yahoo, unofficial, may lag); option prices are "
-                                   "THEORETICAL Black-Scholes, not historical option quotes"))
+                              else ("SNAPSHOT/HISTORICAL user-supplied CSV; " if a.source == "csv" else "HISTORICAL underlying bars (Yahoo, unofficial, may lag); ") +
+                                   "option prices are THEORETICAL Black-Scholes, not historical option quotes"))
     print("Inputs the tool did not verify: spot (%s), entry premium, stop, target." % (
         "you gave it" if a.spot else "last Yahoo bar"))
     print(rules_banner())
@@ -246,10 +266,10 @@ def main(argv=None):
     if a.scenarios:
         print_scenarios(scenario_grid(spot, a.strike, a.kind, expiry, a.entry, iv, cfg["rate"], now, flat, lot))
     print("\nVerdict: " + verdict(mc, None))
-    print("These percentages are frequencies in a MODEL built from the last ~60 sessions. They are not "
+    print("These percentages are frequencies in a MODEL based on the stated input source. They are not "
           "probabilities of what will happen and not a guarantee.")
     print("Caveats: IV is held constant (a real IV crush or spike changes everything); no gaps, halts or "
-          "news; fills are assumed at the model price; bars are Yahoo's, which can lag. Expiry-day contracts "
+          "news; fills are assumed at the model price; input bars may be incomplete or delayed. Expiry-day contracts "
           "decay fastest. A reality check, not a promise.")
 
 
