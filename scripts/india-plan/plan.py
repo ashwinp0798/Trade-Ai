@@ -8,10 +8,11 @@ import os
 import sys
 from datetime import datetime, timedelta
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "india-common"))
 from inlib import (IST, rules_banner, bs_greeks, charges, config, implied_vol, instrument, is_trading_day,  # noqa: E402
                    jload, jsave, moneyness, now_ist, parse_hhmm, round_tick, session_state,
-                   tpath, years_to)
+                   tpath, years_to, prepare_run)
 
 from dataio import as_of, number, symbol, envelope
 
@@ -30,12 +31,64 @@ def day_state(now):
     return st
 
 
+def validate_lot(a, inst, res):
+    """Validate a lot against the effective instrument/stock-lot reference.
+
+    A caller may explicitly attest a contract-specific exception. The source
+    is retained for audit; the script cannot independently verify that source.
+    """
+    requested = a.lot
+    reference = inst.get("lot")
+    valid_reference = type(reference) is int and reference > 0
+    historical = bool(getattr(a, "as_of", None))
+    override = getattr(a, "allow_lot_override", False) is True
+    source = getattr(a, "lot_source", None)
+    source = source.strip() if isinstance(source, str) else ""
+    audit = res["lot_validation"] = dict(
+        requested_lot=requested, reference_lot=reference if valid_reference else None,
+        status="rejected", override_requested=override, source=source or None,
+        independently_verified=False)
+    block = res["blocks"].append
+
+    if historical and requested is None:
+        block("historical analysis requires explicit --lot for %s" % inst["name"])
+        return None
+    if requested is not None and (type(requested) is not int or requested <= 0):
+        block("--lot must be a positive integer")
+        return None
+    if override and (requested is None or not source):
+        block("--allow-lot-override requires an explicit positive --lot and nonblank --lot-source")
+        return None
+    if requested is None:
+        if not valid_reference:
+            block("lot size unknown for %s: obtain the exact contract lot (stock lots: run scan.py universe fno)" % inst["name"])
+            return None
+        audit["status"] = "reference_default"
+        return reference
+    if valid_reference and requested == reference:
+        audit["status"] = "reference_match"
+        return requested
+    if not override:
+        reason = ("lot size mismatch for %s: supplied --lot %d, reference %d"
+                  % (inst["name"], requested, reference) if valid_reference else
+                  "lot size unverified for %s: supplied --lot %d, no valid reference"
+                  % (inst["name"], requested))
+        block(reason + ". Verify the exact contract; for a genuine exception explicitly use "
+              "--allow-lot-override --lot-source SOURCE.")
+        return None
+
+    audit["status"] = "explicit_override"
+    res["warns"].append("LOT OVERRIDE: %s supplied lot %d, reference %s; source: %s. "
+                        "User-attested exception, not independently exchange-verified; risk caps still apply."
+                        % (inst["name"], requested, reference if valid_reference else "unavailable", source))
+    return requested
+
+
 def evaluate(a, now=None):
     """Pure function so tests can call it. Returns dict with verdict, lines, numbers."""
     cfg = config()
     now = now or now_ist()
     inst = instrument(a.index)
-    lot = a.lot if getattr(a, "as_of", None) else a.lot if a.lot is not None else inst.get("lot")
     res = {"blocks": [], "warns": [], "notes": []}
     B, W, N = res["blocks"].append, res["warns"].append, res["notes"].append
 
@@ -45,8 +98,8 @@ def evaluate(a, now=None):
     for k, v in cfg["costs"].items():
         number(v, k, 0)
     slip = number(cfg["slippage_per_unit"], "slippage_per_unit", 0)
-    if not isinstance(lot, int) or isinstance(lot, bool) or lot <= 0:
-        B("lot size unknown for %s: pass --lot (stock lots: run `scan.py universe fno`)" % inst["name"])
+    lot = validate_lot(a, inst, res)
+    if lot is None:
         res["verdict"] = "BLOCK"
         return res
     if a.side != "buy":
@@ -197,6 +250,7 @@ def cmd_size(a):
     now = as_of(a.as_of) if a.as_of else datetime.strptime(a.now, "%Y-%m-%d %H:%M").replace(tzinfo=IST) if a.now else now_ist()
     if (a.as_of or a.now) and a.commit:
         sys.exit("historical mode cannot commit to live trade ledger")
+    prepare_run(now if a.as_of else None)
     symbol(a.index)
     r = evaluate(a, now)
     result = envelope("risk_plan", "calculated from supplied inputs/config", now,
@@ -205,7 +259,11 @@ def cmd_size(a):
     result["approved_lots"] = r.get("lots", 0) if r["verdict"] == "PASS" else 0
     result["approved_qty"] = result["approved_lots"] * r.get("lot", 0)
     result["executed_pnl"] = 0.0 if r["verdict"] == "BLOCK" else None
-    jsave(tpath("risk_plan.json"), result)
+    jsave(tpath("risk_plan.json"), result, exclusive=bool(a.as_of))
+    print("Risk plan: %s (%s; not a Monte Carlo input)" % (
+        tpath("risk_plan.json"),
+        "historical option-candle replay input" if a.as_of else
+        "live snapshot, not eligible for historical replay; create a matching --as-of plan"))
     print("Contract : %s%s" % (contract_name(a), ("   [%s]" % r["moneyness"]) if r.get("moneyness") else ""))
     print("Time     : %s IST   %s" % (now.strftime("%a %d %b %Y %H:%M"), r.get("session", "")))
     if "entry" in r:
@@ -219,6 +277,9 @@ def cmd_size(a):
     elif "qty" in r:
         print("Size     : 0 lots fit your limits (decided by %s). For 1 lot: outlay Rs %.0f, loss at stop "
               "(with charges) Rs %.0f" % (r["decided_by"], r["outlay"], r["loss_at_stop"]))
+    lot_check = r["lot_validation"]
+    print("Lot check: %s (requested %s, reference %s; not independently contract-verified)" %
+          (lot_check["status"], lot_check["requested_lot"], lot_check["reference_lot"]))
     print("Rules    : " + rules_banner())
     print("Charges  : estimate only. " + config().get("costs_as_of", ""))
     print("Inputs   : premium, spot and levels are what YOU supplied; this tool has not checked them "
@@ -255,6 +316,7 @@ def cmd_size(a):
 
 
 def cmd_record(a):
+    prepare_run()
     now = now_ist()
     st = day_state(now)
     if a.id not in {o["id"] for o in st["open"]}:
@@ -266,6 +328,7 @@ def cmd_record(a):
 
 
 def cmd_status(a):
+    prepare_run()
     cfg = config()
     st = day_state(now_ist())
     print("Today %s: %d trade(s), realised Rs %.0f, open risk Rs %.0f" % (
@@ -287,7 +350,11 @@ def main(argv=None):
     s.add_argument("--entry", type=float, required=True, help="option premium you plan to pay")
     s.add_argument("--stop", type=float); s.add_argument("--stop-pct", type=float, default=30.0)
     s.add_argument("--target", type=float); s.add_argument("--rr", type=float, default=2.0)
-    s.add_argument("--lot", type=int); s.add_argument("--step", type=float); s.add_argument("--max-lots", type=int)
+    s.add_argument("--lot", type=int, help="positive contract lot; must match the instrument reference unless explicitly overridden")
+    s.add_argument("--allow-lot-override", action="store_true",
+                   help="allow a verified contract-specific lot differing from or absent in the reference; requires --lot-source")
+    s.add_argument("--lot-source", help="exact contract lot evidence/reference (user-attested, not independently verified)")
+    s.add_argument("--step", type=float); s.add_argument("--max-lots", type=int)
     s.add_argument("--day-state", help="explicit same-date replay/paper risk ledger JSON")
     s.add_argument("--as-of", help="historical ISO-8601 timestamp; explicit historical --lot required")
     s.add_argument("--now", help="test only: 'YYYY-MM-DD HH:MM' IST"); s.add_argument("--commit", action="store_true")

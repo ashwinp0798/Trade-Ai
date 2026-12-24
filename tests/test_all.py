@@ -227,7 +227,8 @@ class Planner(unittest.TestCase):
         self.assertTrue(any("EXPIRY DAY" in w for w in r["warns"]))
 
     def test_stock_option_physical_settlement_warning(self):
-        r = plan.evaluate(ns(index="RELIANCE", lot=500, strike=1500.0, spot=1490.0, step=10.0), T_OK)
+        r = plan.evaluate(ns(index="RELIANCE", lot=500, strike=1500.0, spot=1490.0, step=10.0,
+                             allow_lot_override=True, lot_source="synthetic test fixture"), T_OK)
         self.assertTrue(any("PHYSICALLY" in w for w in r["warns"]))
 
     def test_unknown_lot_blocks(self):

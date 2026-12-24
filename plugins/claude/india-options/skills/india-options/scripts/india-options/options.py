@@ -10,10 +10,11 @@ import os
 import sys
 from datetime import datetime, date, timedelta
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "india-common"))
 from inlib import (IST, DAYNAME, rules_banner, atm_strike, bs_greeks, bs_price, config, implied_vol,  # noqa: E402
                    infer_step, instrument, jload, jsave, moneyness, nse_json, now_ist,
-                   round_tick, table, tpath, upcoming_expiries, years_to, yahoo_bars)
+                   round_tick, table, tpath, upcoming_expiries, years_to, yahoo_bars, prepare_run)
 
 from dataio import as_of, timestamp, symbol, number, load_envelope
 
@@ -142,6 +143,7 @@ def cmd_chain(a):
     inst = instrument(a.index)
     cfg = config()
     at = as_of(a.as_of)
+    prepare_run(at if a.as_of else None)
     if a.as_of and a.source == "nse":
         sys.exit("historical as-of cannot use today's NSE chain")
     if a.as_of and not a.expiry and a.source != "json":
@@ -262,7 +264,7 @@ def cmd_chain(a):
              "source": source, "iv_unit": "percent", "step": step, "expected_strikes": expected_strikes,
              "values": "calculated" if source == "model" else "provider-supplied",
              "lot": a.lot if a.as_of or source == "json" else a.lot or inst.get("lot"), "rate": cfg["rate"], "rows": rows}
-    jsave(CHAIN_FILE(), chain)
+    jsave(CHAIN_FILE(), chain, exclusive=bool(a.as_of))
     print("%s %s  spot %.2f  step %g  lot %s  strikes %d  source=%s  -> %s" % (
         inst["name"], expiry, spot, step, chain["lot"], len(rows), source, CHAIN_FILE()))
     if source == "model":

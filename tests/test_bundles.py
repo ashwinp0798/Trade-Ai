@@ -103,7 +103,7 @@ class IsolatedSkills(unittest.TestCase):
     def test_simulation_offline(self):
         r = self.invoke("india-timemachine", "--index", "NIFTY", "--kind", "CE", "--strike", "25000",
                         "--expiry", self.expiry, "--spot", "25000", "--entry", "200", "--stop", "150",
-                        "--target", "300", "--iv", "15", "--start", "10:00", "--source", "synthetic",
+                        "--target", "300", "--start", "10:00", "--source", "synthetic",
                         "--sims", "100", "--scenarios")
         self.assertIn("SIMULATED/OFFLINE", r)
         self.assertIn("100 simulated sessions", r)
@@ -136,7 +136,7 @@ class IsolatedSkills(unittest.TestCase):
     def test_time_machine_csv(self):
         r = self.invoke("india-timemachine", "--index", "NIFTY", "--kind", "CE", "--strike", "25000",
                         "--expiry", self.expiry, "--spot", "25000", "--entry", "200", "--stop", "150",
-                        "--target", "300", "--iv", "15", "--start", "10:00", "--source", "csv",
+                        "--target", "300", "--start", "10:00", "--source", "csv",
                         "--bars-csv", str(self.csv_fixture()), "--sims", "100")
         self.assertIn("SNAPSHOT/HISTORICAL", r)
         self.assertIn("3 sessions", r)

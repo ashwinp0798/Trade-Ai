@@ -17,13 +17,13 @@ This skill includes its own executable and shared data. It does NOT run by itsel
 2. Confirm the executable and `scripts/india-common/inlib.py` and `scripts/india-common/data/instruments.json` exist there. If not, report missing resources and stop; do not reconstruct the engine from memory. If the marketplace only exposes SKILL.md, use the individual self-contained skill ZIP from this release.
 3. Check Python once (`python3 --version`, or `python --version` / `py -3 --version` on Windows). Run `scripts/india-common/diagnose.py` from this skill using its real path for offline package checks; add `--network` only to test permitted connectivity.
 4. In the Bash examples below, set SKILL_DIR to the actual absolute skill directory first. If using another execution tool or PowerShell, substitute the real quoted executable path directly. No Claude-specific environment variable is required.
-5. Keep the same writable working directory across all five skills in a session, or set TRADER_DIR to the same absolute writable location for every invocation. The default is `trader/` under the working directory. Do not write state inside an installed skill. Cloud state may not survive a new conversation.
+5. Set TRADER_DIR to the same absolute writable directory outside all installed skills/plugins and the source checkout for every invocation. The fallback `trader/` under a working directory is allowed only outside code trees for non-historical commands. If the host starts inside the installed skill, state writes fail closed without an external directory. Keep your existing live config and ledger together; never silently switch risk state. Cloud state may not survive a new conversation.
 6. Check the exit code, stderr and output. Report actual output; never fill gaps from memory or claim execution if no tool ran. A nonzero exit or unavailable source is not a successful live result. Never bypass network policy.
 7. Offline: `universe nifty50` and `universe banknifty` return bundled SNAPSHOT lists only. Daily/ORB and F&O download require data; if Yahoo/NSE fails, report unavailable, not zero setups. With a user-provided OHLCV CSV, use --bars-csv FILE; do not invent bars.
 
 ## v1.3.0 structured handoff and historical safety
 
-Use a new writable run directory (or a common TRADER_DIR) for this workflow. Never reuse stale output from a failed command. Call FYERS MCP in the host only if it is available and authorized; save its unmodified history response as JSON using the actual tool output. The Python scripts cannot call MCP tools. Run the bundled scripts/india-common/fyers_adapter.py with the captured file, output path, exact request symbol, interval and timezone-aware as-of. For options include expiry, kind and strike. Do not reconstruct absent rows or convert a quote into a candle. JSON envelope details are in scripts/india-common/data_format.md.
+For every --as-of workflow, set TRADER_DIR explicitly to a fresh absolute external run directory (copy only the reviewed config/reference files; never the live ledger or old outputs). All stages share one as-of. Existing historical result files are never overwritten; reruns use a new directory. Do not use a historical run directory for live state writes. Never reuse stale output from a failed command. Call FYERS MCP in the host only if it is available and authorized; save its unmodified history response as JSON using the actual tool output. The Python scripts cannot call MCP tools. Run the bundled scripts/india-common/fyers_adapter.py with the captured file, output path, exact request symbol, interval and timezone-aware as-of. For options include expiry, kind and strike. Do not reconstruct absent rows or convert a quote into a candle. JSON envelope details are in scripts/india-common/data_format.md.
 
 Use --bars-json FILE and --as-of ISO_TIMESTAMP for historical scanner runs; use a complete opening range. The signal_at timestamp is candle CLOSE, not the displayed start time. No future/incomplete bars are eligible. Saved candles support --interval 1m/3m/5m/10m/15m/30m/60m for ORB; --minutes must be a positive multiple of the interval (e.g. 30 for 10m/30m and 60 for 60m). For daily setups use --interval 1d/1w/1mo, requiring 25 completed bars; do not fabricate missing periods. The FYERS adapter supports --aggregate-to from compatible base bars; exclude incomplete terminal buckets. Defaults and Yahoo behavior are unchanged.
 
@@ -52,7 +52,9 @@ python3 "${SKILL_DIR}/scripts/india-scanner/scan.py" orb --symbols NIFTY BANKNIF
 - `orb`: opening range = first 15 minutes by default from 09:15 IST. LONG trigger = first completed selected-interval bar that
   CLOSES above the range high; SHORT = closes below the low. Stop = range midpoint, target = 2R.
 - Symbols map to Yahoo as `SYMBOL.NS`; indices to `^NSEI`, `^NSEBANK`, `^BSESN`. Results go to
-  `trader/watchlist.json`.
+  `watchlist.json` in the external run directory.
+- Always report the last completed candle start and completion time for every evaluated symbol,
+  including no-setup/no-trigger results, using `evaluated_bars`. Keep unavailable symbols separate.
 
 ## Rules
 

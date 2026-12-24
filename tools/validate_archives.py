@@ -19,8 +19,10 @@ def validate_archive(path, expected, platform=None, versioned=False):
         for n in names:
             p = PurePosixPath(n)
             assert not p.is_absolute() and ".." not in p.parts and "\\" not in n, n
-        z.extractall(tmp)
-        root = Path(tmp)
+        # Model an installed, immutable package with a separate writable state sibling.
+        root = Path(tmp) / "installed"
+        root.mkdir()
+        z.extractall(root)
         if platform:
             manifest = root / (".codex-plugin" if platform=="openai" else ".claude-plugin") / "plugin.json"
             obj = json.loads(manifest.read_text(encoding="utf-8"))

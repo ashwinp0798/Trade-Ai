@@ -9,9 +9,11 @@ from pathlib import Path
 import subprocess
 import sys
 from datetime import timedelta
+sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "india-common"))
 from dataio import timestamp, now_ist, symbol
+from inlib import validate_state_path
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -28,8 +30,18 @@ def main():
         p.error("snapshot timestamp is future/stale for selected mode")
     if mode != "historical" and not req.get("day_state"):
         p.error("live/paper analysis requires same-date risk ledger")
+    if type(req.get("allow_lot_override", False)) is not bool:
+        p.error("allow_lot_override must be boolean")
+    if "lot_source" in req and not isinstance(req["lot_source"], str):
+        p.error("lot_source must be a string")
+    lot_override_args = (["--allow-lot-override"] if req.get("allow_lot_override") is True else [])
+    if "lot_source" in req:
+        lot_override_args.extend(["--lot-source", req["lot_source"]])
     s = symbol(req["symbol"])
-    out = args.output.resolve()
+    try:
+        out = validate_state_path(args.output)
+    except (ValueError, OSError) as e:
+        p.error(str(e))
     out.mkdir(parents=True, exist_ok=False)
     (out / "config.json").write_bytes(args.config.read_bytes())
     env = dict(os.environ, TRADER_DIR=str(out))
@@ -70,7 +82,7 @@ def main():
             report["status"]="PREMIUM_UNAVAILABLE"; return
         plan_args = ["--index",s,"--kind",kind,"--strike",req["strike"],"--expiry",chain["expiry"],
                      "--entry",entry,"--stop",req["stop"],"--target",req["target"],"--lot",req["lot"],*common]
-        ret, plan = stage("india-plan","plan.py",["size","--spot",chain["spot"],*plan_args,*(["--day-state",path("day_state")] if req.get("day_state") else [])],"risk_plan.json")
+        ret, plan = stage("india-plan","plan.py",["size","--spot",chain["spot"],*plan_args,*lot_override_args,*(["--day-state",path("day_state")] if req.get("day_state") else [])],"risk_plan.json")
         if not plan or (ret != 0 and plan["verdict"] != "BLOCK"):
             report["status"]="RISK_DATA_UNAVAILABLE"; return
         if plan["verdict"]=="BLOCK":

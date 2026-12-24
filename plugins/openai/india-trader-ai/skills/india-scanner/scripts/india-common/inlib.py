@@ -14,6 +14,7 @@ import time
 import http.cookiejar
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from datetime import date, datetime, time as dtime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -57,12 +58,57 @@ DAYNAME = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 # ---------- files and config ----------
 
+STATE_MARKER = ".trade-ai-run.json"
+RUN_OUTPUTS = ("watchlist.json", "news.json", "chain.json", "risk_plan.json",
+               "order.json", "replay.json", "simulation.json", "state/day.json",
+               "state/news_in.json")
+
+
+def validate_state_path(path):
+    """Return an absolute path outside installed skills/plugins and source trees."""
+    raw = Path(os.path.abspath(os.path.expanduser(os.fspath(path))))
+    resolved = raw.resolve()
+    code_root = Path(HERE).resolve().parents[1]
+    protected = [code_root]
+    if os.name != "nt":
+        protected.append(Path("/mnt/skills"))
+    for key in ("CLAUDE_PLUGIN_ROOT", "CLAUDE_SKILL_DIR"):
+        val = os.environ.get(key)
+        if val and Path(val).is_absolute():
+            protected.append(Path(val).resolve())
+    for candidate in (raw, resolved):
+        for parent in (candidate, *candidate.parents):
+            if parent in protected or (
+                (parent / "SKILL.md").is_file() and (parent / "scripts").is_dir()
+            ) or any((parent / marker).is_file() for marker in (
+                ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
+                ".codex-plugin/plugin.json", ".agents/plugins/marketplace.json"
+            )):
+                raise ValueError("STATE DIRECTORY: refusing state inside installed skill/plugin or source tree: %s. "
+                                 "Set TRADER_DIR to an absolute writable directory outside it." % candidate)
+    return resolved
+
+
 def tdir():
-    return os.environ.get("TRADER_DIR", "trader")
+    supplied = os.environ.get("TRADER_DIR")
+    if supplied is not None:
+        if not supplied.strip() or not Path(supplied).expanduser().is_absolute():
+            raise ValueError("STATE DIRECTORY: TRADER_DIR must be a nonblank absolute writable directory")
+        path = supplied
+    else:
+        path = Path.cwd() / "trader"
+    result = validate_state_path(path)
+    if result.exists() and not result.is_dir():
+        raise ValueError("STATE DIRECTORY: not a directory: %s" % result)
+    return str(result)
 
 
 def tpath(*parts):
-    return os.path.join(tdir(), *parts)
+    root = Path(tdir())
+    dest = validate_state_path(root.joinpath(*parts))
+    if dest != root and root not in dest.parents:
+        raise ValueError("STATE DIRECTORY: state path escapes TRADER_DIR: %s" % dest)
+    return str(dest)
 
 
 def jload(path, default=None):
@@ -73,12 +119,45 @@ def jload(path, default=None):
         return default
 
 
-def jsave(path, obj):
-    d = os.path.dirname(path)
-    if d:
-        os.makedirs(d, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(obj, f, indent=2, ensure_ascii=False, default=str)
+def jsave(path, obj, *, exclusive=False):
+    path = validate_state_path(path)
+    # Serialize before opening so a serialization failure cannot truncate a result.
+    payload = json.dumps(obj, indent=2, ensure_ascii=False, default=str)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x" if exclusive else "w", encoding="utf-8") as f:
+            f.write(payload)
+    except FileExistsError:
+        if exclusive:
+            raise ValueError("STATE DIRECTORY: historical result already exists: %s. "
+                             "Use a new TRADER_DIR; existing result preserved." % path)
+        raise
+
+
+def prepare_run(historical_at=None):
+    """Bind historical writers to a fresh external run directory and one as-of."""
+    root = tdir()
+    marker = Path(tpath(STATE_MARKER))
+    if historical_at is None:
+        if marker.exists():
+            raise ValueError("STATE DIRECTORY: historical run cannot be used for live state writes. "
+                             "Select your normal external TRADER_DIR.")
+        return root
+    if "TRADER_DIR" not in os.environ:
+        raise ValueError("STATE DIRECTORY: --as-of output requires explicit absolute TRADER_DIR "
+                         "for a fresh historical run outside the installed plugin")
+    record = {"mode": "historical", "as_of": historical_at.astimezone(IST).isoformat()}
+    if marker.exists():
+        if jload(marker) != record:
+            raise ValueError("STATE DIRECTORY: run is bound to another as-of (or invalid marker). "
+                             "Choose a new TRADER_DIR; existing results preserved.")
+    else:
+        existing = [name for name in RUN_OUTPUTS if Path(tpath(*name.split("/"))).exists()]
+        if existing:
+            raise ValueError("STATE DIRECTORY: historical run cannot reuse existing state/results (%s). "
+                             "Choose a new TRADER_DIR; existing results preserved." % ", ".join(existing))
+        jsave(marker, record, exclusive=True)
+    return root
 
 
 def config():

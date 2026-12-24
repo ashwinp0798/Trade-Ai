@@ -4,6 +4,8 @@ import argparse
 import json
 from pathlib import Path
 import sys
+sys.dont_write_bytecode = True
+from inlib import validate_state_path
 from dataio import fyers_candles, timestamp, INTRADAY, INTERVALS, resample_candles
 
 def main():
@@ -27,7 +29,7 @@ def main():
     out = fyers_candles(raw, a.symbol, timestamp(a.as_of), a.interval, contract)
     if a.aggregate_to:
         out = resample_candles(out, a.aggregate_to)
-    a.output.write_text(json.dumps(out, indent=2, allow_nan=False), encoding="utf-8")
+    validate_state_path(a.output).write_text(json.dumps(out, indent=2, allow_nan=False), encoding="utf-8")
     print(json.dumps(out["normalization"], sort_keys=True))
 if __name__ == "__main__":
     try:

@@ -90,6 +90,24 @@ class UnifiedWorkflow(unittest.TestCase):
         self.assertEqual(len(report['stages']), 4)
         self.assertEqual(report['stages'][-1]['result']['approved_qty'], 0)
 
+    def test_lot_mismatch_blocks_workflow_before_replay(self):
+        self.req["lot"] = 1
+        report = self.check("RISK_BLOCKED")
+        self.assertEqual(report["executed_pnl"], 0)
+        self.assertEqual(len(report["stages"]), 4)
+        plan = report["stages"][-1]["result"]
+        self.assertEqual(plan["approved_qty"], 0)
+        self.assertEqual(plan["lot_validation"]["reference_lot"], 65)
+        self.assertEqual(plan["lot_validation"]["requested_lot"], 1)
+
+    def test_explicit_historical_lot_override_handoff(self):
+        self.req.update(lot=60, allow_lot_override=True, lot_source="synthetic contract fixture")
+        report = self.check("REPLAY_COMPLETE")
+        plan = report["stages"][3]["result"]
+        self.assertEqual(plan["lot_validation"]["status"], "explicit_override")
+        self.assertEqual(plan["approved_qty"], 60)
+        self.assertLessEqual(plan["loss_at_stop"], 1000)
+
     def test_missing_news_fails_closed(self):
         self.req['news'] = 'absent.json'
         report = self.check('NEWS_UNAVAILABLE')
@@ -116,6 +134,9 @@ class UnifiedWorkflow(unittest.TestCase):
                  [self.bar(first+timedelta(minutes=5*i)) for i in range(9)], AT))
         report = self.check('NO_SIGNAL')
         self.assertEqual(len(report['stages']), 1)
+        watchlist = report['stages'][0]['result']
+        self.assertEqual(watchlist['items'], [])
+        self.assertEqual(watchlist['evaluated_bars'][0]['bar_end'], AT.isoformat())
 
     def test_option_replay_data_missing_does_not_invent_trade(self):
         self.req['option_candles'] = 'absent.json'

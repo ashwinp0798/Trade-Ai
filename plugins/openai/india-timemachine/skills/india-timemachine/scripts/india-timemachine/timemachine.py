@@ -14,14 +14,36 @@ import random
 import sys
 from datetime import datetime, timedelta, time as dtime
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "india-common"))
 from inlib import (IST, rules_banner, bs_price, config, implied_vol, instrument, jload, mean, now_ist,  # noqa: E402
-                   parse_hhmm, percentile, years_to, yahoo_bars, read_bars_csv, jsave, tpath)
+                   parse_hhmm, percentile, years_to, yahoo_bars, read_bars_csv, jsave, tpath, prepare_run)
 
 from dataio import as_of, timestamp, completed, read_candles, load_envelope, envelope, symbol, INTRADAY
 from option_replay import replay_option
 
 BAR_MIN = 5
+EXIT_MODEL = "idealized_stop_target_barrier_fill_on_5m_close; flat_at_model_premium"
+PNL_BASIS = "gross_before_charges_and_slippage"
+
+
+def validated_iv(entry, spot, strike, T, rate, kind, supplied_iv, stop, target):
+    """Validate model entry against the quoted entry; supplied_iv is in percent."""
+    if supplied_iv is not None and (not math.isfinite(supplied_iv) or supplied_iv <= 0):
+        raise ValueError("--iv must be finite and positive (percent)")
+    iv = supplied_iv / 100.0 if supplied_iv is not None else implied_vol(entry, spot, strike, T, rate, 0.0, kind)
+    if iv is None or not math.isfinite(iv) or iv <= 0:
+        raise ValueError("entry premium %.2f can't be explained by Black-Scholes at spot %.2f: check inputs" % (entry, spot))
+    model_entry = bs_price(spot, strike, T, rate, 0.0, iv, kind)
+    # Allow small quote/IV rounding differences, but never start beyond a barrier.
+    tolerance = max(0.05, 0.01 * entry)
+    if not math.isfinite(model_entry) or abs(model_entry - entry) > tolerance or not stop < model_entry < target:
+        raise ValueError(
+            "entry premium inconsistent with Black-Scholes: entry %.2f, model %.2f at IV %.4g%% "
+            "(allowed difference %.2f; model entry must lie strictly between stop and target). "
+            "Check spot, strike, expiry, entry and IV; omit --iv to infer it if feasible."
+            % (entry, model_entry, iv * 100, tolerance))
+    return iv, model_entry, tolerance
 
 
 def slot_key(t):
@@ -66,7 +88,11 @@ def slots_between(start_dt, end_time):
 
 
 def run_path(rets, slots, now, p):
-    """Walk one path of per-slot log-returns. Returns (outcome, exit_premium, bars_held)."""
+    """Return (outcome, observed model premium at exit signal, bars held).
+
+    The observed close can overshoot a barrier; summarize() applies idealized
+    barrier fills for theoretical P&L. This is not actual option-candle replay.
+    """
     S = p["spot"]
     prem = p["entry"]
     for i, (m, r) in enumerate(zip(slots, rets)):
@@ -88,7 +114,10 @@ def summarize(results, p, lot):
     risk_u = p["entry"] - p["stop"]
     for o, prem, _ in results:
         cnt[o] += 1
-        d = prem - p["entry"]
+        # Idealized barrier fill, not the possibly far-overshooting close mark.
+        # A real stop can gap through its level; this model excludes that risk.
+        fill = p["target"] if o == "target" else p["stop"] if o == "stop" else prem
+        d = fill - p["entry"]
         pnl.append(d * lot)
         rs.append(d / risk_u)
     return {"n": n, "p_target": cnt["target"] / n, "p_stop": cnt["stop"] / n, "p_flat": cnt["flat"] / n,
@@ -147,7 +176,7 @@ def scenario_grid(spot, strike, kind, expiry, entry, iv, rate, now, flat, lot,
 
 
 def print_scenarios(blocks):
-    print("\nScenario analysis: premium (P&L Rs per lot) if spot moves by X and time passes. Model prices.")
+    print("\nScenario analysis: uncapped model mark-to-market (Rs per lot), not simulated exit P&L.")
     for shock, labels, rows in blocks:
         print("\n  IV %s" % ("unchanged" if shock == 0 else "%+g vol points" % shock))
         print("  %-8s %-8s " % ("move", "spot") + " ".join("%-18s" % l for l in labels))
@@ -168,7 +197,52 @@ def verdict(mc, hist):
     return "%s; %s. Add charges and slippage, which this does not." % (s, ev)
 
 
-def actual_replay(a, cfg):
+# Replay-only flags select option-candle replay. The optional interval has
+# no parser default until selection so it cannot accidentally select replay.
+REPLAY_FLAGS = (("risk_plan", "--risk-plan"), ("option_bars", "--option-bars"),
+                ("option_symbol", "--option-symbol"), ("replay_until", "--replay-until"),
+                ("option_interval", "--option-interval"))
+
+
+def replay_arguments(a, parser, selected):
+    """Validate replay-specific arguments before touching the run directory."""
+    prefix = "option-candle replay selected by %s: " % ", ".join(selected)
+    missing_times = [flag for value, flag in ((a.as_of, "--as-of"), (a.replay_until, "--replay-until"))
+                     if not value or not value.strip()]
+    missing_candles = [flag for value, flag in ((a.option_bars, "--option-bars"),
+                                               (a.option_symbol, "--option-symbol"), (a.lot, "--lot"))
+                       if value is None or (isinstance(value, str) and not value.strip())]
+    model_hint = " For Monte Carlo, omit replay-only flags (including --risk-plan)."
+    if missing_times:
+        extra = (" For a filled replay, also supply missing candle inputs: %s "
+                 "(not needed for an identity-matched BLOCK risk plan)." % ", ".join(missing_candles)
+                 if missing_candles else "")
+        parser.error(prefix + "missing required argument(s): " + ", ".join(missing_times) + "." + extra + model_hint)
+
+    conflicts = [flag for value, flag in ((a.start, "--start"), (a.source, "--source"),
+                                          (a.bars_csv, "--bars-csv"), (a.bars_json, "--bars-json"),
+                                          (a.iv, "--iv"), (a.scenarios or None, "--scenarios"))
+                 if value is not None]
+    if conflicts:
+        parser.error(prefix + "Monte Carlo-only argument(s) not accepted: " + ", ".join(conflicts) + "." + model_hint)
+
+    if a.risk_plan is not None and not a.risk_plan.strip():
+        parser.error(prefix + "--risk-plan must name a nonblank planner JSON file")
+    plan = load_envelope(a.risk_plan, "risk_plan") if a.risk_plan is not None else None
+    if plan is not None and plan.get("mode") != "historical":
+        raise ValueError("risk plan must be historical: run plan.py size with matching --as-of in a fresh external run directory")
+    if plan is not None and plan.get("verdict") not in ("PASS", "BLOCK"):
+        raise ValueError("risk plan verdict must be PASS or BLOCK")
+    if plan is None or plan["verdict"] != "BLOCK":
+        if missing_candles:
+            parser.error(prefix + "missing required argument(s): " + ", ".join(missing_candles) + "." + model_hint)
+        if type(a.lot) is not int or a.lot <= 0:
+            parser.error(prefix + "--lot must be a positive integer")
+    a.option_interval = a.option_interval or "5m"
+    return plan
+
+
+def actual_replay(a, cfg, plan):
     at, until = timestamp(a.as_of), timestamp(a.replay_until)
     if until > now_ist():
         raise ValueError("replay cutoff is in the future")
@@ -178,7 +252,6 @@ def actual_replay(a, cfg):
         raise ValueError("invalid replay expiry")
     if until.time() > parse_hhmm(cfg["flat_by"]):
         raise ValueError("replay end exceeds configured flat-by")
-    plan = load_envelope(a.risk_plan, "risk_plan") if a.risk_plan else None
     if plan:
         if (timestamp(plan["as_of"]) != at or plan["contract"] != contract
                 or plan["symbol"] != symbol(a.index) or plan.get("mode") != "historical"):
@@ -186,7 +259,7 @@ def actual_replay(a, cfg):
         if plan["verdict"] == "BLOCK":
             result = {"status": "RISK_BLOCKED", "executed_pnl": 0.0, "quantity": 0, "risk_approved": False, "broker_execution": False, "hypothetical_pnl": None}
             jsave(tpath("replay.json"), envelope("historical_replay", "risk plan", at,
-                                                contract=contract, option_interval=a.option_interval, **result))
+                                                contract=contract, option_interval=a.option_interval, **result), exclusive=True)
             print("RISK_BLOCKED: zero executed P&L; no candle replay performed")
             return
         if plan["verdict"] != "PASS" or any(plan[k] != getattr(a, k) for k in ("entry", "stop", "target", "lot")):
@@ -198,8 +271,6 @@ def actual_replay(a, cfg):
             raise ValueError("risk plan and replay configuration mismatch")
     else:
         lots = 1
-    if not a.option_bars or not a.option_symbol or not a.lot:
-        raise ValueError("explicit option candles, contract symbol and historical lot required")
     bars = read_candles(a.option_bars, a.option_symbol, contract=contract, interval=a.option_interval)
     result = replay_option(bars, at, until, a.entry, a.stop, a.target, a.lot, lots, cfg, interval=a.option_interval)
     result["executed_pnl"] = result["pnl"] if plan else None
@@ -207,12 +278,19 @@ def actual_replay(a, cfg):
     result["risk_approved"] = bool(plan)
     result["broker_execution"] = False
     jsave(tpath("replay.json"), envelope("historical_replay", "supplied option OHLCV; modeled fills", at,
-                                        contract=contract, option_interval=a.option_interval, replay_until=until.isoformat(), **result))
+                                        contract=contract, option_interval=a.option_interval, replay_until=until.isoformat(), **result), exclusive=True)
     print("HISTORICAL OPTION-CANDLE REPLAY (modeled fills, not real execution): %s" % result)
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="MODES: Monte Carlo is the default (omit all replay-only flags). "
+               "Any of --risk-plan, --option-bars, --option-symbol, --replay-until or --option-interval "
+               "selects actual option-candle replay. Replay requires --as-of and --replay-until; "
+               "a filled replay also needs --option-bars, --option-symbol and --lot. "
+               "An identity-matched BLOCK risk plan needs no candles and yields zero executed P&L. "
+               "Without a risk plan, replay is hypothetical and never risk-approved.")
     p.add_argument("--index", required=True)
     p.add_argument("--kind", choices=["CE", "PE"], required=True)
     p.add_argument("--strike", type=float, required=True)
@@ -220,38 +298,46 @@ def main(argv=None):
     p.add_argument("--spot", type=float, help="underlying now (else Yahoo)")
     p.add_argument("--entry", type=float, required=True); p.add_argument("--stop", type=float, required=True)
     p.add_argument("--target", type=float, required=True)
-    p.add_argument("--iv", type=float, help="percent; default = implied from entry premium")
+    p.add_argument("--iv", type=float, help="percent; must match entry within max(Rs 0.05, 1%%); default = implied from entry")
     p.add_argument("--start", help="entry time HH:MM IST (default now)")
     p.add_argument("--flat-by", help="default from config (15:15)")
     p.add_argument("--sims", type=int, default=10000); p.add_argument("--seed", type=int, default=1)
-    p.add_argument("--source", choices=["yahoo", "csv", "synthetic"], default="yahoo")
-    p.add_argument("--bars-csv", help="user-supplied historical 5-minute OHLCV CSV")
-    p.add_argument("--bars-json", help="structured underlying candles")
+    p.add_argument("--source", choices=["yahoo", "csv", "synthetic"], help="Monte Carlo only; default yahoo")
+    p.add_argument("--bars-csv", help="Monte Carlo only: historical underlying 5-minute OHLCV CSV")
+    p.add_argument("--bars-json", help="Monte Carlo only: structured underlying candles")
     p.add_argument("--as-of", help="decision timestamp with explicit offset")
-    p.add_argument("--option-bars", help="actual historical option OHLCV CSV or JSON; separate replay mode")
-    p.add_argument("--option-interval", choices=INTRADAY, default="5m")
-    p.add_argument("--option-symbol", help="exact provider option contract symbol")
-    p.add_argument("--replay-until", help="historical cutoff with offset")
-    p.add_argument("--risk-plan", help="structured plan JSON from planner")
+    p.add_argument("--option-bars", help="replay-only: actual historical option OHLCV CSV or JSON")
+    p.add_argument("--option-interval", choices=INTRADAY, help="replay-only: option candle interval (default 5m)")
+    p.add_argument("--option-symbol", help="replay-only: exact provider option contract symbol")
+    p.add_argument("--replay-until", help="replay-only: historical cutoff with explicit offset")
+    p.add_argument("--risk-plan", help="replay-only: planner risk_plan.json; selects option-candle replay, NOT Monte Carlo")
     p.add_argument("--min-sessions", type=int, default=20, help="minimum diverse historical sessions for model verdict")
     p.add_argument("--vol", type=float, default=0.13, help="synthetic only: annual vol, e.g. 0.13")
     p.add_argument("--lot", type=int)
     p.add_argument("--scenarios", action="store_true", help="also print a spot-move / time / IV what-if grid")
     a = p.parse_args(argv)
 
+    selected = [flag for attr, flag in REPLAY_FLAGS if getattr(a, attr) is not None]
+    if selected:
+        plan = replay_arguments(a, p, selected)
+        prepare_run(as_of(a.as_of))
+        return actual_replay(a, config(), plan)
+
+    a.source = a.source or "yahoo"
+    prepare_run(as_of(a.as_of) if a.as_of else None)
     cfg = config()
-    if a.option_bars or a.risk_plan or a.replay_until:
-        if not a.as_of or not a.replay_until:
-            p.error("option replay requires --as-of and --replay-until")
-        if a.start:
-            p.error("option replay uses --as-of, not --start")
-        return actual_replay(a, cfg)
     if a.as_of and a.start:
         p.error("historical simulation uses --as-of instead of --start")
     if a.as_of and a.source == "yahoo":
         p.error("historical simulation requires --source csv or synthetic")
     if a.min_sessions < 2:
         p.error("min-sessions must be at least 2")
+    if a.sims <= 0 or not all(math.isfinite(x) for x in (a.entry, a.stop, a.target, a.strike)) or not (0 < a.stop < a.entry < a.target) or a.strike <= 0:
+        sys.exit("Require positive simulations and strike, and finite 0 < stop < entry < target")
+    if a.spot is not None and (not math.isfinite(a.spot) or a.spot <= 0):
+        sys.exit("--spot must be finite and positive")
+    if a.iv is not None and (not math.isfinite(a.iv) or a.iv <= 0):
+        sys.exit("--iv must be finite and positive (percent)")
     inst = instrument(a.index)
     lot = a.lot if a.as_of else a.lot or inst.get("lot")
     if not isinstance(lot, int) or lot <= 0:
@@ -298,14 +384,16 @@ def main(argv=None):
         src = "SYNTHETIC normal returns at %.0f%% annual vol (no real history used)" % (a.vol * 100)
 
     T0 = years_to(expiry, now)
-    iv = a.iv / 100.0 if a.iv else implied_vol(a.entry, spot, a.strike, T0, cfg["rate"], 0.0, a.kind)
-    if not iv:
-        sys.exit("entry premium %.2f can't be explained by Black-Scholes at spot %.2f: check inputs" % (a.entry, spot))
+    if not math.isfinite(spot) or spot <= 0:
+        sys.exit("spot must be finite and positive")
+    try:
+        iv, model_entry, entry_tolerance = validated_iv(a.entry, spot, a.strike, T0, cfg["rate"],
+                                                        a.kind, a.iv, a.stop, a.target)
+    except ValueError as e:
+        sys.exit(str(e))
     prm = {"spot": spot, "strike": a.strike, "kind": a.kind, "expiry": expiry, "entry": a.entry,
            "stop": a.stop, "target": a.target, "iv": iv, "rate": cfg["rate"]}
     slots = slots_between(now, flat)
-    if a.sims <= 0 or not (0 < a.stop < a.entry < a.target):
-        sys.exit("Require positive simulations and 0 < stop < entry < target")
     if len(slots) < 2:
         sys.exit("less than two 5-minute bars left before %s" % flat.strftime("%H:%M"))
 
@@ -324,7 +412,11 @@ def main(argv=None):
         print("WARNING: identical simulated outcomes; do not interpret frequencies as statistical evidence.")
     jsave(tpath("simulation.json"), envelope("simulation", src, now, model_only=True,
                                            sufficient_history=reliable, complete_sessions=len(dates),
-                                           distinct_paths=diversity, metrics=mc))
+                                           distinct_paths=diversity, metrics=mc,
+                                           pnl_basis=PNL_BASIS, exit_model=EXIT_MODEL,
+                                           entry_premium=a.entry, entry_model_premium=model_entry,
+                                           entry_model_tolerance=entry_tolerance,
+                                           iv_percent=iv * 100, iv_source="supplied" if a.iv is not None else "inferred"), exclusive=bool(a.as_of))
 
     print("%s %s %g %s   entry %.2f stop %.2f target %.2f   lot %d   IV %.1f%% (held constant)" % (
         inst["name"], a.expiry, a.strike, a.kind, a.entry, a.stop, a.target, lot, iv * 100))
@@ -333,19 +425,21 @@ def main(argv=None):
     print("DATA LABEL: %s" % ("SIMULATED/OFFLINE (synthetic returns, not market history)" if a.source == "synthetic"
                               else (("SNAPSHOT/HISTORICAL user-supplied %s; " % ("JSON" if a.bars_json else "CSV")) if a.source == "csv" else "HISTORICAL underlying bars (Yahoo, unofficial, may lag); ") +
                                    "option prices are THEORETICAL Black-Scholes, not historical option quotes"))
-    print("Inputs the tool did not verify: spot (%s), entry premium, stop, target." % (
+    print("Entry/model consistency: entry %.2f, model %.2f (allowed difference %.2f); IV %s." % (
+        a.entry, model_entry, entry_tolerance, "supplied" if a.iv is not None else "inferred"))
+    print("Inputs not independently market-verified: spot (%s), entry premium, stop, target." % (
         "you gave it" if a.spot else "last Yahoo bar"))
     print(rules_banner())
     print("\n%d simulated sessions (seed %d):" % (mc["n"], a.seed))
     print("  target first %5.1f%%   stop first %5.1f%%   neither by flat time %5.1f%%" % (
         mc["p_target"] * 100, mc["p_stop"] * 100, mc["p_flat"] * 100))
-    print("  per lot (Rs): mean %+.0f   p10 %+.0f   median %+.0f   p90 %+.0f   mean R %+.2f" % (
+    print("  gross per lot (Rs, before charges/slippage): mean %+.0f   p10 %+.0f   median %+.0f   p90 %+.0f   mean R %+.2f" % (
         mc["mean_pnl_lot"], mc["p10"], mc["p50"], mc["p90"], mc["mean_R"]))
     if hs:
         h = summarize(hs, prm, lot)
         print("\nReplay of %d %s paths on the analysis-date contract (theoretical):" % (
             h["n"], "SYNTHETIC" if a.source == "synthetic" else "real past sessions'"))
-        print("  target first %d   stop first %d   neither %d   (mean per lot Rs %+.0f)" % (
+        print("  target first %d   stop first %d   neither %d   (mean gross per lot Rs %+.0f)" % (
             round(h["p_target"] * h["n"]), round(h["p_stop"] * h["n"]), round(h["p_flat"] * h["n"]),
             h["mean_pnl_lot"]))
     if a.scenarios:
@@ -354,7 +448,9 @@ def main(argv=None):
     print("These percentages are frequencies in a MODEL based on the stated input source. They are not "
           "probabilities of what will happen and not a guarantee.")
     print("Caveats: IV is held constant (a real IV crush or spike changes everything); no gaps, halts or "
-          "news; fills are assumed at the model price; input bars may be incomplete or delayed. Expiry-day contracts "
+          "news. Target/stop exits assume idealized fills at their exact levels when crossed at a 5-minute close; "
+          "flat exits use the modeled close. No charges, slippage or gap losses included; real fills may differ. "
+          "Input bars may be incomplete or delayed. Expiry-day contracts "
           "decay fastest. A reality check, not a promise.")
 
 
