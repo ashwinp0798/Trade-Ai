@@ -149,7 +149,7 @@ class Chain(unittest.TestCase):
         rows = options.model_chain(25728.55, 50, date(2026, 12, 22), 0.13, 0.0, 12, 0.06, now)
         self.assertEqual(len(rows), 25)
         c = {"index": "NIFTY", "spot": 25728.55, "expiry": "2026-12-22", "source": "model", "step": 50,
-             "lot": 65, "rate": 0.06, "rows": rows}
+             "lot": 65, "rate": 0.06, "rows": rows, "asof": now.isoformat()}
         lad = options.ladder_rows(c, "CE", 3)
         self.assertEqual([r["label"] for r in lad], ["ITM3", "ITM2", "ITM1", "ATM", "OTM1", "OTM2", "OTM3"])
         ltps = [float(r["ltp"]) for r in lad]
@@ -467,7 +467,7 @@ class DataIntegrity(unittest.TestCase):
         exp = now.date() + timedelta(days=7)
         rows = options.model_chain(25728.55, 50, exp, 0.13, 0.0, 6, 0.06, now)
         c = {"index": "NIFTY", "spot": 25728.55, "expiry": exp.isoformat(), "source": "model", "step": 50,
-             "lot": 65, "rate": 0.06, "rows": rows}
+             "lot": 65, "rate": 0.06, "rows": rows, "asof": now.isoformat()}
         r = options.ladder_rows(c, "CE", 1)[1]
         self.assertNotEqual(r["gamma"], "-")
         self.assertNotEqual(r["vega"], "-")

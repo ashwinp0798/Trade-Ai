@@ -1,0 +1,17 @@
+{
+  "name": "india-news",
+  "version": "1.3.0",
+  "description": "Market RSS and saved-news snapshots with timestamp validation.",
+  "author": {
+    "name": "Ashwin",
+    "url": "https://github.com/ashwinp0798"
+  },
+  "homepage": "https://github.com/ashwinp0798/Trade-Ai",
+  "repository": "https://github.com/ashwinp0798/Trade-Ai",
+  "license": "MIT",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "India News",
+    "shortDescription": "Market RSS and saved-news snapshots with timestamp validation."
+  }
+}

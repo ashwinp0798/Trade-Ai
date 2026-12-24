@@ -1,0 +1,12 @@
+{
+  "name": "india-trader-ai",
+  "version": "1.3.0",
+  "description": "Indian market analysis, risk planning, historical option replay and simulation. No order placement.",
+  "author": {
+    "name": "Ashwin",
+    "url": "https://github.com/ashwinp0798"
+  },
+  "homepage": "https://github.com/ashwinp0798/Trade-Ai",
+  "repository": "https://github.com/ashwinp0798/Trade-Ai",
+  "license": "MIT"
+}

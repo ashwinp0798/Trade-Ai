@@ -13,9 +13,18 @@ from inlib import (IST, rules_banner, bs_greeks, charges, config, implied_vol, i
                    jload, jsave, moneyness, now_ist, parse_hhmm, round_tick, session_state,
                    tpath, years_to)
 
+from dataio import as_of, number, symbol, envelope
+
 
 def day_state(now):
-    st = jload(tpath("state", "day.json"), {}) or {}
+    path = tpath("state", "day.json")
+    if os.path.exists(path):
+        from dataio import read_json
+        st = read_json(path)
+        if not isinstance(st, dict):
+            raise ValueError("invalid trade state")
+    else:
+        st = {}
     if st.get("date") != now.date().isoformat():
         st = {"date": now.date().isoformat(), "trades": 0, "realised": 0.0, "open": []}
     return st
@@ -26,22 +35,31 @@ def evaluate(a, now=None):
     cfg = config()
     now = now or now_ist()
     inst = instrument(a.index)
-    lot = a.lot or inst.get("lot")
+    lot = a.lot if getattr(a, "as_of", None) else a.lot if a.lot is not None else inst.get("lot")
     res = {"blocks": [], "warns": [], "notes": []}
     B, W, N = res["blocks"].append, res["warns"].append, res["notes"].append
 
-    if not lot:
+    for key in ("capital", "max_loss_per_trade", "daily_loss_limit", "max_trades_per_day",
+                "min_reward_risk", "position_cap_pct", "slippage_per_unit"):
+        number(cfg[key], key, 0)
+    for k, v in cfg["costs"].items():
+        number(v, k, 0)
+    slip = number(cfg["slippage_per_unit"], "slippage_per_unit", 0)
+    if not isinstance(lot, int) or isinstance(lot, bool) or lot <= 0:
         B("lot size unknown for %s: pass --lot (stock lots: run `scan.py universe fno`)" % inst["name"])
         res["verdict"] = "BLOCK"
         return res
     if a.side != "buy":
         B("only BUYING options is sized here. Selling/spreads need margin and can lose more than the "
           "premium: use `options.py payoff` and your broker's margin calculator.")
-    entry = a.entry
+    entry = number(a.entry, "entry", 0.01)
+    if a.max_lots is not None and a.max_lots < 0:
+        raise ValueError("max_lots must be nonnegative")
     stop = a.stop if a.stop is not None else entry * (1 - a.stop_pct / 100.0)
-    stop = round_tick(stop)
+    stop = round_tick(number(stop, "stop", 0.01))
     target = a.target if a.target is not None else round_tick(entry + a.rr * (entry - stop))
-    res.update(lot=lot, entry=entry, stop=stop, target=target)
+    target = number(target, "target", 0.01)
+    res.update(lot=lot, entry=entry, stop=stop, target=target, slippage_per_unit=slip)
 
     # --- price logic
     if stop >= entry:
@@ -51,8 +69,11 @@ def evaluate(a, now=None):
     if res["blocks"]:
         res["verdict"] = "BLOCK"
         return res
-    risk_u = entry - stop
-    reward_u = target - entry
+    buy_fill = entry + slip
+    stop_fill = max(0.0, stop - slip)
+    target_fill = max(0.0, target - slip)
+    risk_u = buy_fill - stop_fill
+    reward_u = target_fill - buy_fill
     rr = reward_u / risk_u
     res.update(risk_per_unit=risk_u, rr=rr)
     if risk_u < max(0.5, 0.02 * entry):
@@ -70,14 +91,14 @@ def evaluate(a, now=None):
     lots_loss = 0
     for n in range(1, 500):
         qty = n * lot
-        loss = risk_u * qty + charges(entry * qty, stop * qty, cfg)
+        loss = risk_u * qty + charges(buy_fill * qty, stop_fill * qty, cfg)
         if loss > cfg["max_loss_per_trade"]:
             break
         lots_loss = n
     by_loss = lots_loss
-    by_cap = int(math.floor(cfg["capital"] * cfg["position_cap_pct"] / 100.0 / (entry * lot)))
+    by_cap = int(math.floor(cfg["capital"] * cfg["position_cap_pct"] / 100.0 / (buy_fill * lot)))
     caps = {"max loss per trade": by_loss, "position cap (%g%% of capital)" % cfg["position_cap_pct"]: by_cap}
-    if a.max_lots:
+    if a.max_lots is not None:
         caps["--max-lots"] = a.max_lots
     lots = min(caps.values())
     decided = min(caps, key=caps.get)
@@ -85,18 +106,32 @@ def evaluate(a, now=None):
         if by_loss < 1:
             B("even 1 lot risks about Rs %.0f at the stop (with charges), above your max loss Rs %.0f. "
               "Tighten the stop, pick a cheaper strike, or raise the limit yourself: this tool won't shrink it."
-              % (risk_lot + charges(entry * lot, stop * lot, cfg), cfg["max_loss_per_trade"]))
+              % (risk_lot + charges(buy_fill * lot, stop_fill * lot, cfg), cfg["max_loss_per_trade"]))
         else:
             B("1 lot costs Rs %.0f, above the position cap of Rs %.0f" % (
                 entry * lot, cfg["capital"] * cfg["position_cap_pct"] / 100.0))
     res.update(lots=lots, decided_by=decided)
 
     # --- today's limits
-    st = day_state(now)
+    if getattr(a, "day_state", None):
+        from dataio import read_json
+        st = read_json(a.day_state)
+        if st.get("date") != now.date().isoformat():
+            raise ValueError("day-state date mismatch")
+        if type(st["trades"]) is not int or st["trades"] < 0:
+            raise ValueError("invalid day-state trade count")
+        number(st["realised"], "realised")
+        for trade in st["open"]:
+            number(trade["risk"], "open risk", 0)
+    elif getattr(a, "as_of", None):
+        st = {"date": now.date().isoformat(), "trades": 0, "realised": 0.0, "open": []}
+        W("isolated historical scenario: no supplied prior trade ledger; not live trade approval")
+    else:
+        st = day_state(now)
     if st["trades"] >= cfg["max_trades_per_day"]:
         B("already %d trades today (limit %d)" % (st["trades"], cfg["max_trades_per_day"]))
     open_risk = sum(o["risk"] for o in st["open"])
-    new_risk = (risk_u * lot * max(lots, 1)) + (charges(entry * lot * max(lots, 1), stop * lot * max(lots, 1), cfg)
+    new_risk = (risk_u * lot * max(lots, 1)) + (charges(buy_fill * lot * max(lots, 1), stop_fill * lot * max(lots, 1), cfg)
                                                 if lots >= 1 else 0)
     potential = max(0.0, -st["realised"]) + open_risk + new_risk
     if lots >= 1 and potential > cfg["daily_loss_limit"]:
@@ -146,9 +181,9 @@ def evaluate(a, now=None):
     # --- numbers
     qty = max(lots, 1) * lot
     res["qty"] = qty
-    res["outlay"] = entry * qty
-    res["loss_at_stop"] = risk_u * qty + charges(entry * qty, stop * qty, cfg)
-    res["gain_at_target"] = reward_u * qty - charges(entry * qty, target * qty, cfg)
+    res["outlay"] = buy_fill * qty
+    res["loss_at_stop"] = risk_u * qty + charges(buy_fill * qty, stop_fill * qty, cfg)
+    res["gain_at_target"] = reward_u * qty - charges(buy_fill * qty, target_fill * qty, cfg)
     res["verdict"] = "BLOCK" if res["blocks"] else "PASS"
     return res
 
@@ -159,8 +194,18 @@ def contract_name(a):
 
 
 def cmd_size(a):
-    now = datetime.strptime(a.now, "%Y-%m-%d %H:%M").replace(tzinfo=IST) if a.now else now_ist()
+    now = as_of(a.as_of) if a.as_of else datetime.strptime(a.now, "%Y-%m-%d %H:%M").replace(tzinfo=IST) if a.now else now_ist()
+    if (a.as_of or a.now) and a.commit:
+        sys.exit("historical mode cannot commit to live trade ledger")
+    symbol(a.index)
     r = evaluate(a, now)
+    result = envelope("risk_plan", "calculated from supplied inputs/config", now,
+                      symbol=symbol(a.index), contract={"expiry": a.expiry, "kind": a.kind, "strike": a.strike},
+                      mode="historical" if a.as_of else "live", risk_config=config(), **r)
+    result["approved_lots"] = r.get("lots", 0) if r["verdict"] == "PASS" else 0
+    result["approved_qty"] = result["approved_lots"] * r.get("lot", 0)
+    result["executed_pnl"] = 0.0 if r["verdict"] == "BLOCK" else None
+    jsave(tpath("risk_plan.json"), result)
     print("Contract : %s%s" % (contract_name(a), ("   [%s]" % r["moneyness"]) if r.get("moneyness") else ""))
     print("Time     : %s IST   %s" % (now.strftime("%a %d %b %Y %H:%M"), r.get("session", "")))
     if "entry" in r:
@@ -191,13 +236,14 @@ def cmd_size(a):
                   "after_fill": {"stop_loss_trigger": r["stop"], "target": r["target"]},
                   "flat_by": config()["flat_by"] + " IST", "placed": False,
                   "note": "NOT sent anywhere. Place it yourself in your broker app after you check it."}
-        jsave(tpath("order.json"), ticket)
+        if not a.as_of:
+            jsave(tpath("order.json"), ticket)
         print("\nTICKET (manual, nothing is sent): BUY %d lot(s) / %d qty of %s, LIMIT %.2f." % (
             r["lots"], r["qty"], contract_name(a), r["entry"]))
         print("  After it fills, place a stop-loss order with trigger %.2f and a target at %.2f; be flat by %s IST." % (
             r["stop"], r["target"], config()["flat_by"]))
         print("  Many brokers no longer offer bracket orders, so the stop is a separate order you place.")
-        print("  written -> %s" % tpath("order.json"))
+        print("  historical plan only" if a.as_of else "  written -> %s" % tpath("order.json"))
         if a.commit:
             st = day_state(now)
             st["trades"] += 1
@@ -211,7 +257,9 @@ def cmd_size(a):
 def cmd_record(a):
     now = now_ist()
     st = day_state(now)
-    st["realised"] += a.pnl
+    if a.id not in {o["id"] for o in st["open"]}:
+        sys.exit("unknown or already closed trade id")
+    st["realised"] += number(a.pnl, "pnl")
     st["open"] = [o for o in st["open"] if o["id"] != a.id]
     jsave(tpath("state", "day.json"), st)
     print("recorded P&L Rs %.0f for trade #%d. Realised today: Rs %.0f" % (a.pnl, a.id, st["realised"]))
@@ -240,13 +288,18 @@ def main(argv=None):
     s.add_argument("--stop", type=float); s.add_argument("--stop-pct", type=float, default=30.0)
     s.add_argument("--target", type=float); s.add_argument("--rr", type=float, default=2.0)
     s.add_argument("--lot", type=int); s.add_argument("--step", type=float); s.add_argument("--max-lots", type=int)
+    s.add_argument("--day-state", help="explicit same-date replay/paper risk ledger JSON")
+    s.add_argument("--as-of", help="historical ISO-8601 timestamp; explicit historical --lot required")
     s.add_argument("--now", help="test only: 'YYYY-MM-DD HH:MM' IST"); s.add_argument("--commit", action="store_true")
     s.set_defaults(f=cmd_size)
     s = sp.add_parser("record"); s.add_argument("--id", type=int, required=True)
     s.add_argument("--pnl", type=float, required=True); s.set_defaults(f=cmd_record)
     s = sp.add_parser("status"); s.set_defaults(f=cmd_status)
     a = p.parse_args(argv)
-    a.f(a)
+    try:
+        a.f(a)
+    except (ValueError, OSError, KeyError, TypeError) as e:
+        sys.exit("DATA UNAVAILABLE: %s" % e)
 
 
 if __name__ == "__main__":

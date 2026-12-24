@@ -1,0 +1,17 @@
+{
+  "name": "india-scanner",
+  "version": "1.3.0",
+  "description": "Indian market chart scanner, daily strategies and validated opening-range breakout.",
+  "author": {
+    "name": "Ashwin",
+    "url": "https://github.com/ashwinp0798"
+  },
+  "homepage": "https://github.com/ashwinp0798/Trade-Ai",
+  "repository": "https://github.com/ashwinp0798/Trade-Ai",
+  "license": "MIT",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "India Scanner",
+    "shortDescription": "Indian market chart scanner, daily strategies and validated opening-range breakout."
+  }
+}

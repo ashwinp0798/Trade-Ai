@@ -1,0 +1,17 @@
+{
+  "name": "india-timemachine",
+  "version": "1.3.0",
+  "description": "Historical option-candle replay and separate theoretical simulations.",
+  "author": {
+    "name": "Ashwin",
+    "url": "https://github.com/ashwinp0798"
+  },
+  "homepage": "https://github.com/ashwinp0798/Trade-Ai",
+  "repository": "https://github.com/ashwinp0798/Trade-Ai",
+  "license": "MIT",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "India Timemachine",
+    "shortDescription": "Historical option-candle replay and separate theoretical simulations."
+  }
+}

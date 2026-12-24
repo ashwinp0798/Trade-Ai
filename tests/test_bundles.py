@@ -64,7 +64,7 @@ class IsolatedSkills(unittest.TestCase):
                 self.assertIn("usage:", self.invoke(name, "--help"))
                 result = self.invoke(name, diagnostic=True)
                 self.assertIn("PASS shared engine calculation", result)
-                self.assertIn("1.2.0", result)
+                self.assertIn("1.3.0", result)
                 self.assertIn("NOT TESTED live network", result)
 
     def test_scanner_universe(self):

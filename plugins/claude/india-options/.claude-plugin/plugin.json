@@ -1,0 +1,12 @@
+{
+  "name": "india-options",
+  "version": "1.3.0",
+  "description": "Option-chain snapshots, strikes, calculated Greeks and historical as-of tools.",
+  "author": {
+    "name": "Ashwin",
+    "url": "https://github.com/ashwinp0798"
+  },
+  "homepage": "https://github.com/ashwinp0798/Trade-Ai",
+  "repository": "https://github.com/ashwinp0798/Trade-Ai",
+  "license": "MIT"
+}
