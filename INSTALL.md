@@ -61,13 +61,13 @@ The supplied CI does not publish automatically.
 - https://support.claude.com/en/articles/12512180-use-skills-in-claude
 - https://code.claude.com/docs/en/plugins/install
 
-## RC3 versioned skill identity (recommended for ChatGPT/Claude local test)
+## RC4 versioned skill identity (recommended for ChatGPT/Claude local test)
 If your existing unversioned names load engine 1.2.0 after upload, use
-India-Trader-AI-Versioned-Skills-v1.3.0-rc3.zip. Extract this outer ZIP and upload
-india-scanner-v130-rc3.zip, india-news-v130-rc3.zip, india-options-v130-rc3.zip,
-india-plan-v130-rc3.zip and india-timemachine-v130-rc3.zip separately. Disable unversioned
+India-Trader-AI-Versioned-Skills-v1.3.0-rc4.zip. Extract this outer ZIP and upload
+india-scanner-v130-rc4.zip, india-news-v130-rc4.zip, india-options-v130-rc4.zip,
+india-plan-v130-rc4.zip and india-timemachine-v130-rc4.zip separately. Disable unversioned
 skills and india-scanner-v130-check during testing to avoid accidental fallback.
-In a new chat, explicitly invoke the -v130-rc3 identities. Each diagnostic must show
-engine 1.3.0 and build 1.3.0-rc3. The source script directories retain their canonical
+In a new chat, explicitly invoke the -v130-rc4 identities. Each diagnostic must show
+engine 1.3.0 and build 1.3.0-rc4. The source script directories retain their canonical
 names; do not rename them. The uniquely named scanner check was reported as passing
-on the user's Claude account; all five RC2 identities subsequently passed local installation on the user’s test host. RC3 actual host installation is not yet tested.
+on the user's Claude account; all five RC2 identities subsequently passed local installation on the user’s test host. RC4 actual host installation is not yet tested.

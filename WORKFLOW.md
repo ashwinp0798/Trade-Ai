@@ -40,3 +40,6 @@ In the host, save the read-only history response to raw.json, then:
 `python tools/convert_fyers.py raw.json normalized.json --symbol EXACT_REQUEST_SYMBOL --as-of ISO_TIMESTAMP`
 For options add --expiry YYYY-MM-DD --kind CE/PE --strike STRIKE. No credentials in files or chat.
 If connected host cannot pass a tool result into the file system, export the response or report unavailable.
+
+### RC4 interval controls
+Optional request fields: `scanner_interval` (default 5m), `opening_range_minutes` (default 15, positive multiple of scanner interval), `option_interval` (default 5m). Supply matching saved candle datasets. Scanner and execution intervals may differ. `tools/backtest_timeframes.py REQUEST OUTPUT` is a separate offline independent ORB scenario comparison; it does not simulate a shared portfolio or historical news/chain.

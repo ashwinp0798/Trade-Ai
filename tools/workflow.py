@@ -49,7 +49,7 @@ def main():
     common = ["--as-of", at.isoformat()]
     try:
         ret, signals = stage("india-scanner", "scan.py",
-                             ["orb","--symbols",s,"--bars-json",path("underlying_candles"),*common], "watchlist.json")
+                             ["orb","--symbols",s,"--bars-json",path("underlying_candles"),"--interval",req.get("scanner_interval","5m"),"--minutes",req.get("opening_range_minutes",15),*common], "watchlist.json")
         if ret or not signals:
             report["status"]="DATA_UNAVAILABLE"; return
         signal = next((i for i in signals["items"] if "trigger" in i["state"]), None)
@@ -78,7 +78,7 @@ def main():
         if mode=="historical" or (mode=="paper" and "replay_until" in req):
             ret, replay = stage("india-timemachine","timemachine.py",
                                 [*plan_args,"--option-bars",path("option_candles"),"--option-symbol",req["option_symbol"],
-                                 "--risk-plan",out/"risk_plan.json","--replay-until",req["replay_until"]],"replay.json")
+                                 "--option-interval",req.get("option_interval","5m"),"--risk-plan",out/"risk_plan.json","--replay-until",req["replay_until"]],"replay.json")
             report["status"]="REPLAY_COMPLETE" if ret==0 and replay else "REPLAY_UNAVAILABLE"
             if replay: report["executed_pnl"]=replay["executed_pnl"]
         else:

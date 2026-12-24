@@ -25,7 +25,7 @@ This skill includes its own executable and shared data. It does NOT run by itsel
 
 Use a new writable run directory (or a common TRADER_DIR) for this workflow. Never reuse stale output from a failed command. Call FYERS MCP in the host only if it is available and authorized; save its unmodified history response as JSON using the actual tool output. The Python scripts cannot call MCP tools. Run the bundled scripts/india-common/fyers_adapter.py with the captured file, output path, exact request symbol, interval and timezone-aware as-of. For options include expiry, kind and strike. Do not reconstruct absent rows or convert a quote into a candle. JSON envelope details are in scripts/india-common/data_format.md.
 
-Use --bars-json FILE and --as-of ISO_TIMESTAMP for historical scanner runs; use a complete opening range. The signal_at timestamp is candle CLOSE, not the displayed start time. No future/incomplete bars are eligible.
+Use --bars-json FILE and --as-of ISO_TIMESTAMP for historical scanner runs; use a complete opening range. The signal_at timestamp is candle CLOSE, not the displayed start time. No future/incomplete bars are eligible. Saved candles support --interval 1m/3m/5m/10m/15m/30m/60m for ORB; --minutes must be a positive multiple of the interval (e.g. 30 for 10m/30m and 60 for 60m). For daily setups use --interval 1d/1w/1mo, requiring 25 completed bars; do not fabricate missing periods. The FYERS adapter supports --aggregate-to from compatible base bars; exclude incomplete terminal buckets. Defaults and Yahoo behavior are unchanged.
 
 For unified analysis, execute Scanner -> News -> Options -> Risk Planner -> Historical Replay -> Final Report. Stop on missing required data; risk BLOCK is a valid result and actual executed P&L stays zero. Live and paper results are analysis only. If the host does not expose bundled scripts, stop and use the standalone skill ZIP instead. Verify the installed executable with --help and the diagnostic before performing analysis.
 
@@ -49,7 +49,7 @@ python3 "${SKILL_DIR}/scripts/india-scanner/scan.py" orb --symbols NIFTY BANKNIF
   bearish for the mirror image; otherwise sideways.
 - **Illustrative levels** for a directional setup: entry = last close, stop = 1.5 x ATR14 away, target = 2R.
   These come from the rule; they are not a recommendation. Say so every time.
-- `orb`: opening range = first 15 minutes from 09:15 IST. LONG trigger = first completed 5-minute bar that
+- `orb`: opening range = first 15 minutes by default from 09:15 IST. LONG trigger = first completed selected-interval bar that
   CLOSES above the range high; SHORT = closes below the low. Stop = range midpoint, target = 2R.
 - Symbols map to Yahoo as `SYMBOL.NS`; indices to `^NSEI`, `^NSEBANK`, `^BSESN`. Results go to
   `trader/watchlist.json`.

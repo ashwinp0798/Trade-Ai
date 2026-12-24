@@ -106,3 +106,5 @@ traders lose money. Options can expire worthless, and short options can lose far
 plugin is education and analysis software, not investment advice and not SEBI-registered research or advice.
 It never connects to a broker and never places an order. Decide for yourself, and speak to a SEBI-registered
 adviser if you need advice. F&O income is taxed as business income: ask a chartered accountant.
+
+For structured option-chain JSON, IV values are percent unless the envelope explicitly declares iv_unit="fraction". The normalized chain stores percent; do not infer units from value magnitude.

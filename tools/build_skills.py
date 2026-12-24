@@ -9,8 +9,8 @@ import hashlib
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "1.3.0"
-BUILD = "1.3.0-rc3"
-VERSIONED_SUFFIX = "-v130-rc3"
+BUILD = "1.3.0-rc4"
+VERSIONED_SUFFIX = "-v130-rc4"
 MODULES = {"india-scanner": "scan.py", "india-news": "news.py",
            "india-options": "options.py", "india-plan": "plan.py",
            "india-timemachine": "timemachine.py"}
@@ -91,11 +91,11 @@ def versioned_skill_text(name):
     text = text.replace("name: "+name+"\n", "name: "+name+VERSIONED_SUFFIX+"\n", 1)
     for other in MODULES:
         text = text.replace("/india-trader-ai:"+other, other+VERSIONED_SUFFIX)
-    heading = "## v1.3.0 RC3 identity check\n\n"
+    heading = "## v1.3.0 RC4 identity check\n\n"
     note = ("This standalone skill is named "+name+VERSIONED_SUFFIX+". Use only this installed "
             "skill folder; do not fall back to unversioned skills or the earlier scanner check. "
-            "Diagnostic must report engine 1.3.0 and build 1.3.0-rc3. For handoff use the five "
-            "skills with the -v130-rc3 identity suffix, and confirm each reports the same build.\n\n")
+            "Diagnostic must report engine 1.3.0 and build 1.3.0-rc4. For handoff use the five "
+            "skills with the -v130-rc4 identity suffix, and confirm each reports the same build.\n\n")
     return text.replace("## How to run it",heading+note+"## How to run it",1)
 
 
@@ -114,7 +114,7 @@ def versioned_zips(out):
                         else:
                             z.write(f,alias+"/"+rel)
             collection.write(path,path.name)
-        collection.writestr("INSTALL.txt","Extract this outer collection. Upload all five inner -v130-rc3 ZIPs separately. Expected engine 1.3.0, build 1.3.0-rc3. Disable unversioned skills and the prior scanner check during testing. Scripts retain canonical relative paths. No order placement.\n")
+        collection.writestr("INSTALL.txt","Extract this outer collection. Upload all five inner -v130-rc4 ZIPs separately. Expected engine 1.3.0, build 1.3.0-rc4. Disable unversioned skills and the prior scanner check during testing. Scripts retain canonical relative paths. No order placement.\n")
 
 
 def zips(out):

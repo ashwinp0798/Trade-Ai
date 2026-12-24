@@ -5,10 +5,10 @@ Timestamps are converted to IST. Source labels are assertions by the supplying h
 Never label test data as market data. Never invent missing rows or values.
 
 ## Candles
-kind="candles", symbol (exact request symbol), interval="5m" or "1d",
+kind="candles", symbol (exact request symbol), interval one of "1m", "3m", "5m", "10m", "15m", "30m", "60m", "1d", "1w", "1mo",
 timestamp_kind="bar_start", rows=[{symbol,timestamp,open,high,low,close,volume}].
 Optional contract={expiry:"YYYY-MM-DD",kind:"CE" or "PE",strike:number} is REQUIRED for option replay.
-5-minute candles must align to the session and be complete by dataset as_of.
+Intraday candles align to 09:15 IST (not clock-hour boundaries) and must complete by dataset as_of; shorter terminal buckets are excluded. Non-5m scanner inputs must be saved data. Weekly/monthly use Monday/month-start timestamps and complete regular-session dates from a verified NSE calendar. Derive with --aggregate-to from a compatible intraday divisor or daily bars; partial periods and known special sessions (2026-02-01 and 2026-11-08) are recorded as exclusions. Missing interior bars/periods fail closed.
 CSV accepts the same row columns; for option replay CSV also requires expiry,kind,strike columns.
 Daily date-only CSV timestamps are allowed. The daily bar completes at 15:30 IST.
 CSV has no embedded verified snapshot time; the caller must supply the actual provenance.
@@ -18,7 +18,7 @@ kind="option_chain", symbol (underlying), expiry, spot, rows=[{strike,CE:{ltp,oi
 Omit unavailable fields rather than inventing zero. expected_strikes (optional) must be the provider's
 complete strike list for that same expiry/time; never use the returned subset as the expected list.
 PCR/max pain skipped if complete coverage or OI not established. The host's assertion is not independently verified.
-Individual option candles are not a chain. IV and Greeks calculated by the engine are model-derived.
+Individual option candles are not a chain. IV and Greeks calculated by the engine are model-derived. Provider IV must be percent (default), or declare envelope iv_unit="fraction" for conversion; normalized output is percent.
 
 ## News
 kind="news", items=[{title,link,source,published_at}]. Undated headlines are excluded.
@@ -31,10 +31,9 @@ Run fyers_adapter.py INPUT OUTPUT --symbol EXACT_REQUEST_SYMBOL --as-of ISO --in
 When requesting an option contract, also supply --expiry DATE --kind CE/PE --strike NUMBER.
 The response may not echo the symbol; the host is responsible for binding the request metadata.
 This is a file handoff, not an authenticated MCP client. If the host cannot save the actual output, ask for an export.
-For the reported FYERS NIFTY session shape, zero-volume rows at 15:30 and 15:35 IST are excluded and listed in normalization metadata; other off-session rows or nonzero-volume post-close rows are rejected. Regular-session zero-volume index candles are retained. NSE:NIFTY50-INDEX maps to NIFTY while source_symbol retains the provider request. This behavior is covered by synthetic tests, not yet verified against the actual saved response.
-No real FYERS integration has been verified in the development environment.
+For the reported FYERS NIFTY session shape, zero-volume rows at 15:30 and 15:35 IST are excluded and listed in normalization metadata; other off-session rows or nonzero-volume post-close rows are rejected. Regular-session zero-volume index candles are retained. NSE:NIFTY50-INDEX maps to NIFTY while source_symbol retains the provider request. For 1m NIFTY only, observed zero-volume 15:30–15:39 placeholders are also excluded. RC4 genuine FYERS samples verified the 1m exclusion, non-expiring active options through 15:45 and session-aligned aggregation.
 
 ## Risk and replay
 risk_plan.json includes trade-ai/1, kind=risk_plan, contract, as_of, verdict and approved_qty.
-BLOCK is valid and sets executed_pnl=0. Replay checks approved input/config identity before modeling fills.
+BLOCK is valid and sets executed_pnl=0; broker_execution=false. Actual-candle replay supports --option-interval (default 5m); Monte Carlo remains 5m. Replay checks approved input/config identity before modeling fills.
 For an approved replay executed_pnl means simulated executed P&L; broker_execution=false.

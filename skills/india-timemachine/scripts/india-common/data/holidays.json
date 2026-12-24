@@ -1,5 +1,33 @@
 {
-  "_note": "NSE/BSE weekday trading holidays. 2026 is from NSE circular NSE/FAOP/71777 (the dates that matter going forward). 2027 is EMPTY: add the dates when NSE publishes them, in trader/holidays.json as {\"2027\": [\"YYYY-MM-DD\", ...]}. Weekends are handled automatically.",
-  "2026": ["2026-01-15", "2026-01-26", "2026-03-03", "2026-05-28", "2026-06-26", "2026-09-14", "2026-10-02", "2026-10-20", "2026-11-10", "2026-11-24", "2026-12-25"],
-  "2027": []
+  "_note": "NSE F&O weekday holidays: NSE/FAOP/71777 and 72262 (2026); NSE/FAOP/78112 (2027). Regular sessions only; special Muhurat sessions and BSE-specific exceptions not modeled. Other years require explicit trader/holidays.json override.",
+  "2026": [
+    "2026-01-15",
+    "2026-01-26",
+    "2026-03-03",
+    "2026-03-26",
+    "2026-03-31",
+    "2026-04-03",
+    "2026-04-14",
+    "2026-05-01",
+    "2026-05-28",
+    "2026-06-26",
+    "2026-09-14",
+    "2026-10-02",
+    "2026-10-20",
+    "2026-11-10",
+    "2026-11-24",
+    "2026-12-25"
+  ],
+  "2027": [
+    "2027-01-26",
+    "2027-03-10",
+    "2027-03-22",
+    "2027-03-26",
+    "2027-04-14",
+    "2027-04-15",
+    "2027-04-19",
+    "2027-05-17",
+    "2027-06-16",
+    "2027-10-29"
+  ]
 }

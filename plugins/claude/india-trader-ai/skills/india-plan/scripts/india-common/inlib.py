@@ -173,6 +173,17 @@ def holidays():
     return out
 
 
+def calendar_known(d):
+    """Bundled NSE regular-session calendars or explicit user-supplied year."""
+    h = jload(os.path.join(DATA, "holidays.json"), {}) or {}
+    h.update(jload(tpath("holidays.json"), {}) or {})
+    values = h.get(str(d.year))
+    try:
+        return isinstance(values, list) and bool(values) and all(date.fromisoformat(v).year == d.year for v in values)
+    except (TypeError, ValueError):
+        return False
+
+
 def is_trading_day(d):
     return d.weekday() < 5 and d.isoformat() not in holidays()
 
@@ -216,12 +227,16 @@ def upcoming_expiries(index, frm=None, n=6):
         y, m = y + (m == 12), m % 12 + 1
     out = {}
     for raw in raws:
+        if not calendar_known(raw):
+            continue
         real = roll_back(raw)
-        if real < frm:
+        if not calendar_known(real) or real < frm:
             continue
         monthly = raw == last_weekday_of_month(raw.year, raw.month, wd)
         out[real] = {"date": real, "raw": raw, "kind": "monthly" if monthly else "weekly",
                      "shifted": real != raw}
+    if not out:
+        raise ValueError("expiry calendar unavailable for requested year; provide verified holidays")
     return [out[k] for k in sorted(out)][:n]
 
 

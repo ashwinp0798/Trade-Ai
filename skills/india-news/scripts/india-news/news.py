@@ -108,9 +108,9 @@ def main(argv=None):
         p.error("hours and limit must be positive")
     if a.rss_file and a.news_json:
         p.error("choose one saved input")
+    at = as_of(a.as_of)
     if a.as_of and not (a.rss_file or a.news_json):
         p.error("historical news requires saved input")
-    at = as_of(a.as_of)
     for url in a.fallback_rss_url:
         if urllib.parse.urlparse(url).scheme != "https":
             p.error("fallback RSS must be HTTPS")

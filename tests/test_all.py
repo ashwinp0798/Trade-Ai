@@ -33,7 +33,7 @@ class Calendar(unittest.TestCase):
 
     def test_banknifty_monthly_only(self):
         e = inlib.upcoming_expiries("BANKNIFTY", date(2026, 12, 21), 2)
-        self.assertEqual([x["date"] for x in e], [date(2026, 12, 29), date(2027, 1, 26)])
+        self.assertEqual([x["date"] for x in e], [date(2026, 12, 29), date(2027, 1, 25)])
 
     def test_sensex_thursday(self):
         e = inlib.upcoming_expiries("SENSEX", date(2026, 12, 21), 2)
