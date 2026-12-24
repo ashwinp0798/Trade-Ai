@@ -338,6 +338,8 @@ def cmd_ladder(a):
         c["index"], c["spot"], c["expiry"], DAYNAME[d.weekday()],
         ("%.1f" % (years_to(d, timestamp(c["asof"])) * 365)) if c.get("asof") else "unknown", c.get("lot"), c["source"]))
     print("DATA: %s. Chain as of %s." % (DATA_LABEL.get(c["source"], c["source"]), c.get("asof")))
+    if c.get("provider"):
+        print("Input provenance: %s" % c["provider"])
     print("IV/Greeks: calculated from premium at snapshot time; if LTP missing, bid/ask midpoint is calculated, not a trade. OI/premium are input values unless model.")
     print(rules_banner(timestamp(c["asof"]).date() if c.get("asof") else None))
     cols = LADDER_COLS[:7] + GREEK_COLS + LADDER_COLS[7:] if a.greeks else LADDER_COLS
@@ -388,6 +390,8 @@ def cmd_summary(a):
     ce, pe = ltp_of(r0["CE"]), ltp_of(r0["PE"])
     print("%s  spot %.2f  expiry %s  source=%s" % (c["index"], spot, c["expiry"], c["source"]))
     print("DATA: %s. Chain as of %s." % (DATA_LABEL.get(c["source"], c["source"]), c.get("asof")))
+    if c.get("provider"):
+        print("Input provenance: %s" % c["provider"])
     if ce is not None and pe is not None:
         s = ce + pe
         print("ATM %g straddle: %.2f + %.2f = %.2f (%.2f%% of spot). The market is pricing roughly "

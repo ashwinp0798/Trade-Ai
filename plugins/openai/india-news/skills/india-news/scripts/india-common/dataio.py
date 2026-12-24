@@ -71,7 +71,21 @@ def load_envelope(path, kind):
     return d
 
 
-def normalize_candles(rows, expected, daily=False):
+# NSE/FAOP/77356 (06 Nov 2026), go-live NSE/FAOP/77753 (07 Dec 2026).
+# Only extend identifiable NSE index options with explicit contract metadata.
+# Cash/index continuous session and unrecognized instruments stay conservative.
+def candle_session_close(day, expected=None, contract=None):
+    if contract is not None and expected and re.fullmatch(
+            r"NSE:(?:NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY|NIFTYNXT50)[0-9][A-Z0-9]*(?:CE|PE)", symbol(expected)):
+        expiry = date.fromisoformat(contract["expiry"])
+        if day > expiry:
+            raise ValueError("option candle date is after contract expiry")
+        if day >= date(2026, 12, 7) and day < expiry:
+            return time(15, 45)
+    return time(15, 30)
+
+
+def normalize_candles(rows, expected, daily=False, contract=None):
     expected = symbol(expected)
     result = []
     seen = set()
@@ -86,7 +100,7 @@ def normalize_candles(rows, expected, daily=False):
         if t in seen:
             raise ValueError("duplicate timestamp for %s: %s" % (expected, t))
         if not daily and (t.minute % 5 or t.second or t.microsecond
-                          or not time(9, 15) <= t.time() < time(15, 30)):
+                          or not time(9, 15) <= t.time() < candle_session_close(t.date(), expected, contract)):
             raise ValueError("invalid 5-minute session bar timestamp")
         o, h, l, c, v = [number(row.get(k), k, 0) for k in
                           ("open", "high", "low", "close", "volume")]
@@ -117,8 +131,8 @@ def read_candles(path, expected, daily=False, contract=None):
         rows = obj.get("rows")
         if not isinstance(rows, list):
             raise ValueError("rows must be a list")
-        bars = normalize_candles(rows, expected, daily)
-        if any(bar_end(b, daily) > timestamp(obj["as_of"]) for b in bars):
+        bars = normalize_candles(rows, expected, daily, contract)
+        if any(bar_end(b, daily, expected, contract) > timestamp(obj["as_of"]) for b in bars):
             raise ValueError("candle not complete at dataset as_of")
         return bars
     with open(path, encoding="utf-8-sig", newline="") as f:
@@ -133,16 +147,16 @@ def read_candles(path, expected, daily=False, contract=None):
                 if (r.get("expiry") != contract["expiry"] or r.get("kind") != contract["kind"]
                         or number(r.get("strike"), "strike") != contract["strike"]):
                     raise ValueError("option contract mismatch")
-    return normalize_candles(rows, expected, daily)
+    return normalize_candles(rows, expected, daily, contract)
 
 
-def bar_end(bar, daily=False):
+def bar_end(bar, daily=False, expected=None, contract=None):
     t = bar["t"].astimezone(IST)
-    return datetime.combine(t.date(), time(15, 30), IST) if daily else t + INTERVAL
+    return datetime.combine(t.date(), candle_session_close(t.date(), expected, contract), IST) if daily else t + INTERVAL
 
 
-def completed(bars, at, daily=False):
-    return [b for b in bars if bar_end(b, daily) <= at]
+def completed(bars, at, daily=False, expected=None, contract=None):
+    return [b for b in bars if bar_end(b, daily, expected, contract) <= at]
 
 
 def fyers_candles(payload, requested_symbol, at, interval="5m", contract=None):
@@ -156,6 +170,12 @@ def fyers_candles(payload, requested_symbol, at, interval="5m", contract=None):
         raise ValueError("FYERS response symbol mismatch")
     if interval not in ("5m", "1d"):
         raise ValueError("unsupported interval")
+    # FYERS expired-contract history supplies explicit column names and resolution.
+    # Legacy chart responses have neither; when present, reject inconsistent metadata.
+    if "columns" in payload and payload["columns"] != ["timestamp", "open", "high", "low", "close", "volume"]:
+        raise ValueError("FYERS candle columns mismatch: expected timestamp,open,high,low,close,volume")
+    if "resolution" in payload and str(payload["resolution"]).lower() != ("5" if interval == "5m" else "1d"):
+        raise ValueError("FYERS candle resolution mismatch")
     raw = payload.get("candles")
     if not isinstance(raw, list) or not raw:
         raise ValueError("missing FYERS candles")
@@ -174,15 +194,16 @@ def fyers_candles(payload, requested_symbol, at, interval="5m", contract=None):
                 raise ValueError("misaligned FYERS timestamp")
             # Only explicit zero-volume post-close placeholder slots observed in the host report.
             # Other out-of-session rows are still rejected by normalize_candles.
-            if t.time() in (time(15, 30), time(15, 35)):
+            if (candle_session_close(t.date(), s, contract) == time(15, 30)
+                    and t.time() in (time(15, 30), time(15, 35))):
                 if number(r[5], "volume", 0) != 0:
                     raise ValueError("nonzero-volume post-close candle; review provider session")
                 excluded_postmarket.append(t.isoformat())
                 continue
         rows.append(dict(zip(("timestamp", "open", "high", "low", "close", "volume"),
                              (t.isoformat(), *r[1:])), symbol=s))
-    bars = normalize_candles(rows, s, interval == "1d")
-    valid = {b["t"] for b in completed(bars, at, interval == "1d")}
+    bars = normalize_candles(rows, s, interval == "1d", contract)
+    valid = {b["t"] for b in completed(bars, at, interval == "1d", s, contract)}
     rows = [r for r in rows if timestamp(r["timestamp"]) in valid]
     if not rows:
         raise ValueError("no completed candles at as_of")

@@ -285,9 +285,9 @@ def main(argv=None):
                 raise ValueError("no completed prior sessions")
             pool = returns_by_slot(bars)
         except (OSError, ValueError) as e:
-            sys.exit("DATA UNAVAILABLE: invalid historical CSV: %s" % e)
+            sys.exit("DATA UNAVAILABLE: invalid historical candles: %s" % e)
         spot = a.spot
-        src = "user CSV, %d sessions, %s to %s" % (len({b["t"].date() for b in bars}), bars[0]["t"], bars[-1]["t"])
+        src = "user %s, %d sessions, %s to %s" % ("JSON" if a.bars_json else "CSV", len({b["t"].date() for b in bars}), bars[0]["t"], bars[-1]["t"])
     else:
         if not a.spot:
             sys.exit("--spot is required with --source synthetic")
@@ -307,7 +307,7 @@ def main(argv=None):
         sys.exit("less than two 5-minute bars left before %s" % flat.strftime("%H:%M"))
 
     if a.source == "csv" and any(not pool.get("%02d:%02d" % (m // 60, m % 60)) for m in slots):
-        sys.exit("DATA UNAVAILABLE: CSV lacks observations for one or more requested 5-minute slots")
+        sys.exit("DATA UNAVAILABLE: saved candles lack observations for one or more requested 5-minute slots")
     paths = monte_carlo(pool, slots, now, prm, a.sims, a.seed)
     mc = summarize(paths, prm, lot)
     hs = replay(pool, slots, now, prm)
@@ -328,7 +328,7 @@ def main(argv=None):
     print("Spot %.2f   from %s to %s IST (%d bars)   data: %s" % (spot, now.strftime("%H:%M"),
                                                                flat.strftime("%H:%M"), len(slots), src))
     print("DATA LABEL: %s" % ("SIMULATED/OFFLINE (synthetic returns, not market history)" if a.source == "synthetic"
-                              else ("SNAPSHOT/HISTORICAL user-supplied CSV; " if a.source == "csv" else "HISTORICAL underlying bars (Yahoo, unofficial, may lag); ") +
+                              else (("SNAPSHOT/HISTORICAL user-supplied %s; " % ("JSON" if a.bars_json else "CSV")) if a.source == "csv" else "HISTORICAL underlying bars (Yahoo, unofficial, may lag); ") +
                                    "option prices are THEORETICAL Black-Scholes, not historical option quotes"))
     print("Inputs the tool did not verify: spot (%s), entry premium, stop, target." % (
         "you gave it" if a.spot else "last Yahoo bar"))

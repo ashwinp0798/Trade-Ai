@@ -133,6 +133,8 @@ def main(argv=None):
                     items = parse_rss(f.read())
             elif a.news_json:
                 snap = load_envelope(a.news_json, "news")
+                if timestamp(snap["as_of"]) > at:
+                    raise ValueError("news snapshot is after analysis as-of (look-ahead blocked)")
                 items = [dict(title=i["title"], link=i["link"], source=i["source"],
                               when=timestamp(i["published_at"]) if i.get("published_at") else None)
                          for i in snap["items"]]

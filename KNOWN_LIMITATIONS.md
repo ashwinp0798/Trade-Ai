@@ -24,3 +24,9 @@
 RC2: user-reported unique scanner check passed; existing unversioned installations reported engine 1.2.0.
 The exact cache/import cause remains unconfirmed. Versioned standalone packages avoid the naming collision,
 but other host installs and the real FYERS raw response handoff remain unverified.
+
+## RC3 unified QA clarification (2026-12-24)
+
+- Read-only FYERS MCP access was available during this QA run, although direct market-network access from the local Python container was not. Current chain/quotes and index candles were accessible, but repeated expired-option candle retrieval still returned `Invalid input`. Earlier bullets refer to older test environments.
+- Saved JSON news now refuses a snapshot created after the historical analysis as-of; this does not establish that the available news feed captured every contemporaneous item or that articles were not edited later.
+- Cross-plugin synthetic tests have passed, but one uninterrupted full-suite run with the seven additional tests has not been verified, and RC3 remote CI/host imports remain outstanding.

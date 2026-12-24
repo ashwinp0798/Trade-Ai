@@ -1,3 +1,11 @@
+## v1.3.0 RC3 — local candidate, 2026-12-24
+
+- Unified workflow QA addendum: fail-closed future-as-of saved-news rejection, one unit regression and seven isolated synthetic cross-plugin tests. See `UNIFIED_E2E_REPORT_V1.3-RC3.md`.
+
+- Preserve valid non-expiring NSE index-option candles through 15:45 IST from 2026-12-07, retaining the 15:30 expiry-day cutoff and conservative unknown-contract handling.
+- Display scanner bar start separately from signal availability; correct JSON input and trigger-count labels. Display option input provenance.
+- Genuine FYERS-to-Python integration and risk-blocked replay validated; see TEST_REPORT_V1.3-RC3.md.
+
 # Changelog
 
 ## 1.3.0 release candidate

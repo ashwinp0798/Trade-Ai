@@ -93,6 +93,14 @@ class Regression(unittest.TestCase):
         output=json.loads((self.root/"state"/"news.json").read_text())
         self.assertEqual([i["title"] for i in output["items"]],["past"])
         self.assertEqual(output["undated_count"],1)
+    def test_news_future_snapshot_rejected(self):
+        future_snapshot = dataio.envelope("news", "SYNTHETIC TEST FIXTURE", AT+timedelta(minutes=30),
+            items=[dict(title="past headline", link="https://example.invalid/past", source="TEST",
+                        published_at=(AT-timedelta(minutes=15)).isoformat())])
+        self.cli("india-news", "news.py", "--news-json", self.write("future_news.json", future_snapshot),
+                 "--as-of", AT.isoformat(), code=1)
+        self.assertFalse((self.root/"state"/"news.json").exists())
+
     def test_replay_stop_first_and_gap(self):
         bars=dataio.normalize_candles([row(AT,48,75,35,55)],"NIFTY")
         r=replay_option(bars,AT,AT+timedelta(minutes=5),48,36,72,65)
@@ -196,3 +204,39 @@ class Regression(unittest.TestCase):
                                      [(t+timedelta(minutes=5)).timestamp(),100,103,99,102,0]]}
         with self.assertRaisesRegex(ValueError,"session bar timestamp"):
             dataio.fyers_candles(payload,"NIFTY",AT)
+
+    def test_nse_index_option_extended_session(self):
+        sym="NSE:NIFTY26DEC25350PE"
+        contract=dict(expiry=EXP,kind="PE",strike=25350)
+        start=AT.replace(hour=15,minute=25)
+        data={"s":"ok","candles":[[(start+timedelta(minutes=5*i)).timestamp(),100,103,99,102,10] for i in range(4)]}
+        full=dataio.fyers_candles(data,sym,start+timedelta(minutes=20),contract=contract)
+        self.assertEqual(len(full["rows"]),4)
+        cutoff=dataio.fyers_candles(data,sym,start+timedelta(minutes=5),contract=contract)
+        self.assertEqual(len(cutoff["rows"]),1)
+        self.assertEqual(cutoff["normalization"]["excluded_incomplete_or_future_rows"],3)
+        self.assertEqual(len(dataio.read_candles(self.write("extended.json",full),sym,contract=contract)),4)
+        data["candles"].append([(start+timedelta(minutes=20)).timestamp(),100,103,99,102,10])
+        with self.assertRaisesRegex(ValueError,"session bar timestamp"):
+            dataio.fyers_candles(data,sym,start+timedelta(minutes=25),contract=contract)
+
+    def test_nse_index_option_expiry_and_pre_change_close(self):
+        sym="NSE:NIFTY26DEC25350PE"
+        for day,expiry in [(date(2026,12,23),"2026-12-23"),(date(2026,12,4),EXP)]:
+            t=datetime.combine(day,AT.replace(hour=15,minute=30).time(),inlib.IST)
+            payload={"s":"ok","candles":[[t.timestamp(),100,103,99,102,10]]}
+            with self.assertRaisesRegex(ValueError,"nonzero-volume post-close"):
+                dataio.fyers_candles(payload,sym,t+timedelta(minutes=5),contract=dict(expiry=expiry,kind="PE",strike=25350))
+
+    def test_fyers_expired_contract_columns_and_resolution(self):
+        sym="NSE:NIFTY26DEC25350PE"
+        contract=dict(expiry=EXP,kind="PE",strike=25350)
+        raw={"s":"ok","symbol":sym,"resolution":"5",
+             "columns":["timestamp","open","high","low","close","volume"],
+             "candles":[[(AT-timedelta(minutes=5)).timestamp(),100,103,99,102,10]]}
+        self.assertEqual(len(dataio.fyers_candles(raw,sym,AT,contract=contract)["rows"]),1)
+        bad=dict(raw,columns=["timestamp","close","high","low","open","volume"])
+        with self.assertRaisesRegex(ValueError,"columns mismatch"):
+            dataio.fyers_candles(bad,sym,AT,contract=contract)
+        with self.assertRaisesRegex(ValueError,"resolution mismatch"):
+            dataio.fyers_candles(dict(raw,resolution="15"),sym,AT,contract=contract)

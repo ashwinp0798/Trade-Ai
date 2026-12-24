@@ -247,7 +247,8 @@ def cmd_daily(a):
                        ("close", "close", 10, "r"), ("chg%", "chg_pct", 6, "r"), ("RSI", "rsi", 5, "r"),
                        ("vol x", "vol_ratio", 6, "r"), ("side", "side", 5, "l"), ("entry", "entry", 10, "r"),
                        ("stop", "stop", 10, "r"), ("target", "target", 10, "r")]))
-    print("DATA: " + ("SNAPSHOT/HISTORICAL user-provided CSV (not live)." if (a.bars_csv or a.bars_json) else
+    print("DATA: " + ("SNAPSHOT/HISTORICAL structured JSON (not live)." if a.bars_json else
+          "SNAPSHOT/HISTORICAL user-provided CSV (not live)." if a.bars_csv else
           "HISTORICAL daily bars from Yahoo Finance (unofficial, can lag or skip; last bar may be partial)."))
     for row in rows:
         print("%s bar as of %s" % (row["symbol"], row["bar_asof"]))
@@ -284,15 +285,17 @@ def cmd_orb(a):
     rows, errors = _each(syms, one, 0 if (a.bars_csv or a.bars_json) else a.sleep)
     for r in rows:
         r.setdefault("time", "-"); r.setdefault("price", "-"); r.setdefault("over_pct", "-")
+        r["signal_time"] = r["signal_at"][11:16] if r.get("signal_at") else "-"
         r.setdefault("or_high", "-"); r.setdefault("or_low", "-")
         r.setdefault("stop", "-"); r.setdefault("target", "-")
     jsave(tpath("watchlist.json"), {"asof": cutoff.isoformat(), "schema": "trade-ai/1", "mode": "historical" if a.as_of else "live", "kind": "orb",
                                     "items": rows, "unavailable": errors, "source": "json" if a.bars_json else "csv" if a.bars_csv else "yahoo"})
-    print("%d triggers -> %s" % (len(rows), tpath("watchlist.json")))
+    print("%d triggers -> %s" % (sum(r["state"] in ("LONG trigger", "SHORT trigger") for r in rows), tpath("watchlist.json")))
     print(table(rows, [("symbol", "symbol", 12, "l"), ("state", "state", 14, "l"), ("OR high", "or_high", 9, "r"),
-                       ("OR low", "or_low", 9, "r"), ("time", "time", 5, "r"), ("price", "price", 9, "r"),
+                       ("OR low", "or_low", 9, "r"), ("bar start", "time", 9, "r"), ("known at", "signal_time", 8, "r"), ("price", "price", 9, "r"),
                        ("beyond%", "over_pct", 8, "r"), ("stop", "stop", 9, "r"), ("target", "target", 9, "r")]))
-    print("DATA: " + ("SNAPSHOT/HISTORICAL user-provided CSV (not live)." if (a.bars_csv or a.bars_json) else
+    print("DATA: " + ("SNAPSHOT/HISTORICAL structured JSON (not live)." if a.bars_json else
+          "SNAPSHOT/HISTORICAL user-provided CSV (not live)." if a.bars_csv else
           "HISTORICAL/possibly delayed 5-minute bars from Yahoo Finance; confirm against your broker."))
     for row in rows:
         print("%s bar as of %s" % (row["symbol"], row["bar_asof"]))
