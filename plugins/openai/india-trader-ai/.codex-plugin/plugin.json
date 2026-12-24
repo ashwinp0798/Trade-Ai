@@ -11,7 +11,8 @@
   "license": "MIT",
   "skills": "./skills/",
   "interface": {
-    "displayName": "India Trader Ai",
-    "shortDescription": "Indian market analysis, risk planning, historical option replay and simulation. No order placement."
+  "displayName": "India Trader AI",
+  "shortDescription": "Indian market analysis and risk planning.",
+  "longDescription": "Indian market analysis toolkit featuring market scanning, news analysis, options analysis, risk planning and multi-timeframe historical backtesting. Supports paper trading and simulation without placing real-money orders."
   }
 }
