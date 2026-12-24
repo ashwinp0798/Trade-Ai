@@ -8,7 +8,8 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from build_skills import ROOT, MODULES, NAMES, VERSION, BUILD, VERSIONED_SUFFIX, versioned_skill_text
+from build_skills import ROOT, MODULES, NAMES, BUILD, VERSIONED_SUFFIX, versioned_skill_text
+from plugin_metadata import validate_openai_interface
 
 def validate_archive(path, expected, platform=None, versioned=False):
     with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(path) as z:
@@ -23,9 +24,12 @@ def validate_archive(path, expected, platform=None, versioned=False):
         if platform:
             manifest = root / (".codex-plugin" if platform=="openai" else ".claude-plugin") / "plugin.json"
             obj = json.loads(manifest.read_text(encoding="utf-8"))
-            assert obj["version"] == VERSION
+            assert obj["version"] == BUILD
             assert obj["name"] == ("india-trader-ai" if len(expected)>1 else expected[0])
-            if platform=="openai": assert obj["skills"]=="./skills/"
+            if platform=="openai":
+                assert obj["skills"]=="./skills/"
+                validate_openai_interface(obj.get("interface"))
+                assert obj["interface"]["displayName"].endswith("v"+BUILD), path
             root = root/"skills"
         assert sorted(p.name for p in root.iterdir() if p.is_dir()) == sorted(s+VERSIONED_SUFFIX if versioned else s for s in expected)
         for skill in expected:
@@ -65,13 +69,13 @@ def main():
             src=e["source"]["path"] if platform=="openai" else e["source"]
             assert src.startswith("./") and ".." not in PurePosixPath(src).parts
             plugin_root=ROOT/src
-            archive=d/("%s-%s-v%s.zip"%(platform,e["name"],VERSION))
+            archive=d/("%s-%s-v%s.zip"%(platform,e["name"],BUILD))
             validate_archive(archive,list(MODULES) if e["name"]=="india-trader-ai" else [e["name"]],platform)
             assert plugin_root.is_dir()
             with zipfile.ZipFile(archive) as z:
                 for name in z.namelist():
                     assert z.read(name)==(plugin_root/name).read_bytes()
-    with zipfile.ZipFile(d/("India-Trader-AI-Individual-Skills-v"+VERSION+".zip")) as z:
+    with zipfile.ZipFile(d/("India-Trader-AI-Individual-Skills-v"+BUILD+".zip")) as z:
         assert z.testzip() is None
         for name in MODULES:
             assert z.read(name+".zip") == (d/(name+".zip")).read_bytes()

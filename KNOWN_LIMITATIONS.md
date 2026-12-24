@@ -1,5 +1,9 @@
 # Known limitations
 
+## RC5 (2026-12-24)
+- RC4 hosted OpenAI import exposed missing mandatory listing metadata. RC5 fixes this in the generator and adds offline validation against documented requirements. Hosted OpenAI import and actual module execution must still be tested on an eligible account.
+- RC5 is a packaging-only candidate; engine logic and risk configuration are unchanged. RC4 market-data and replay limitations below remain applicable.
+
 ## RC4 (2026-12-24)
 - Actual FYERS MCP index and active option candles were obtained in host QA, then handed unchanged to the offline Python adapter. The Python scripts do not authenticate to FYERS. Expired history previously returned provider errors; no workaround fabricates history.
 - Genuine 22–24 December NIFTY comparison covers seven intraday intervals, 63 independent ATM/ITM1/OTM1 cases. All were blocked under the default ₹1,000 risk limit. No genuine risk-approved fill or realized P&L established; source lot 65 supported by NSE/FAOP/70616 but exact contract master not obtained.

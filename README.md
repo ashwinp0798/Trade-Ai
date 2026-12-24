@@ -1,4 +1,4 @@
-# Trade-Ai v1.3.0 — release candidate
+# Trade-Ai v1.3.0-rc5 — release candidate
 
 Indian market analysis toolkit for ChatGPT, Claude and local Python. Five skills:
 Scanner, News, Options, Plan, Time Machine. Analysis, simulation and paper workflows only;
@@ -47,4 +47,4 @@ See [MIGRATION.md](MIGRATION.md), [CHANGELOG.md](CHANGELOG.md), and [KNOWN_LIMIT
 `/plugin marketplace add ashwinp0798/Trade-Ai`
 `/plugin install india-trader-ai@india-trader-marketplace`
 
-Use the reviewed development branch or a release tag, not the stable main branch, when testing the candidate.
+Use the reviewed development branch or a candidate tag when testing. Confirm the installed build is 1.3.0-rc5. Do not treat successful package tests as hosted installation approval.

@@ -6,11 +6,12 @@ from pathlib import Path
 import shutil
 import zipfile
 import hashlib
+from plugin_metadata import validate_openai_interface
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "1.3.0"
-BUILD = "1.3.0-rc4"
-VERSIONED_SUFFIX = "-v130-rc4"
+BUILD = "1.3.0-rc5"
+VERSIONED_SUFFIX = "-v130-rc5"
 MODULES = {"india-scanner": "scan.py", "india-news": "news.py",
            "india-options": "options.py", "india-plan": "plan.py",
            "india-timemachine": "timemachine.py"}
@@ -24,6 +25,41 @@ DESC = {
     "india-plan": "Long-option risk planning, cost estimates and position-size restrictions.",
     "india-timemachine": "Historical option-candle replay and separate theoretical simulations."
 }
+
+# Keep stable plugin IDs but make the candidate visible everywhere users install it.
+DISPLAY_NAMES = {
+    "india-trader-ai": "India Trader AI",
+    "india-scanner": "India Scanner",
+    "india-news": "India News",
+    "india-options": "India Options",
+    "india-plan": "India Plan",
+    "india-timemachine": "India Time Machine",
+}
+SHORT_DESC = {
+    "india-trader-ai": "Market analysis and planning",
+    "india-scanner": "Indian market scanner",
+    "india-news": "Market news and snapshots",
+    "india-options": "Options analysis and Greeks",
+    "india-plan": "Options risk planning",
+    "india-timemachine": "Historical replay and testing",
+}
+CAPABILITIES = {
+    "india-trader-ai": ["Market scanning", "News analysis", "Options analysis",
+                        "Risk planning", "Historical replay and simulation"],
+    "india-scanner": ["Market scanning", "Multi-timeframe chart analysis"],
+    "india-news": ["Market news", "Timestamped news snapshots"],
+    "india-options": ["Option-chain analysis", "Calculated Greeks"],
+    "india-plan": ["Risk planning", "Position sizing"],
+    "india-timemachine": ["Historical option replay", "Theoretical simulation"],
+}
+LONG_DESC = dict(DESC)
+LONG_DESC["india-trader-ai"] = (
+    "Indian market analysis toolkit featuring market scanning, news analysis, options "
+    "analysis, risk planning and multi-timeframe historical backtesting. Supports paper "
+    "trading and simulation without placing real-money orders."
+)
+for _name in MODULES:
+    LONG_DESC[_name] += " Analysis and paper workflows only; no real-money order placement."
 
 def write_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -42,13 +78,23 @@ def sync():
         shutil.copyfile(ROOT / "LICENSE", ROOT / "skills" / name / "LICENSE")
 
 def manifest(name, platform):
-    common = dict(name=name, version=VERSION, description=DESC[name],
+    common = dict(name=name, version=BUILD, description=DESC[name],
                   author={"name":"Ashwin","url":"https://github.com/ashwinp0798"},
                   homepage="https://github.com/ashwinp0798/Trade-Ai",
                   repository="https://github.com/ashwinp0798/Trade-Ai", license="MIT")
     if platform == "openai":
-        common.update(skills="./skills/", interface={"displayName": name.replace("-"," ").title(),
-                      "shortDescription": DESC[name]})
+        interface = {
+            "displayName": DISPLAY_NAMES[name] + " v" + BUILD,
+            "shortDescription": SHORT_DESC[name],
+            "longDescription": LONG_DESC[name],
+            "developerName": common["author"]["name"],
+            "category": "Finance",
+            "capabilities": CAPABILITIES[name],
+            "websiteURL": common["homepage"],
+            "supportURL": common["repository"] + "/issues",
+        }
+        validate_openai_interface(interface)
+        common.update(skills="./skills/", interface=interface)
     return common
 
 def marketplace():
@@ -78,7 +124,7 @@ def marketplace():
             write_json(ROOT/".claude-plugin"/"plugin.json",manifest("india-trader-ai","claude"))
         else:
             write_json(ROOT/".agents"/"plugins"/"marketplace.json",
-                       dict(name="india-trader-openai",interface={"displayName":"India Trader AI"},plugins=entries))
+                       dict(name="india-trader-openai",interface={"displayName":"India Trader AI v"+BUILD},plugins=entries))
 
 def archive(folder, output, parent_prefix):
     with zipfile.ZipFile(output,"w",zipfile.ZIP_DEFLATED) as z:
@@ -91,11 +137,11 @@ def versioned_skill_text(name):
     text = text.replace("name: "+name+"\n", "name: "+name+VERSIONED_SUFFIX+"\n", 1)
     for other in MODULES:
         text = text.replace("/india-trader-ai:"+other, other+VERSIONED_SUFFIX)
-    heading = "## v1.3.0 RC4 identity check\n\n"
+    heading = "## v1.3.0 RC5 identity check\n\n"
     note = ("This standalone skill is named "+name+VERSIONED_SUFFIX+". Use only this installed "
             "skill folder; do not fall back to unversioned skills or the earlier scanner check. "
-            "Diagnostic must report engine 1.3.0 and build 1.3.0-rc4. For handoff use the five "
-            "skills with the -v130-rc4 identity suffix, and confirm each reports the same build.\n\n")
+            "Diagnostic must report engine 1.3.0 and build 1.3.0-rc5. For handoff use the five "
+            "skills with the -v130-rc5 identity suffix, and confirm each reports the same build.\n\n")
     return text.replace("## How to run it",heading+note+"## How to run it",1)
 
 
@@ -114,20 +160,20 @@ def versioned_zips(out):
                         else:
                             z.write(f,alias+"/"+rel)
             collection.write(path,path.name)
-        collection.writestr("INSTALL.txt","Extract this outer collection. Upload all five inner -v130-rc4 ZIPs separately. Expected engine 1.3.0, build 1.3.0-rc4. Disable unversioned skills and the prior scanner check during testing. Scripts retain canonical relative paths. No order placement.\n")
+        collection.writestr("INSTALL.txt","Extract this outer collection. Upload all five inner -v130-rc5 ZIPs separately. Expected engine 1.3.0, build 1.3.0-rc5. Disable unversioned skills and the prior scanner check during testing. Scripts retain canonical relative paths. No order placement.\n")
 
 
 def zips(out):
     out.mkdir(parents=True, exist_ok=True)
     for name in MODULES:
         archive(ROOT/"skills"/name, out/(name+".zip"), True)
-    with zipfile.ZipFile(out/("India-Trader-AI-Individual-Skills-v"+VERSION+".zip"),"w",zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(out/("India-Trader-AI-Individual-Skills-v"+BUILD+".zip"),"w",zipfile.ZIP_DEFLATED) as z:
         for name in MODULES:
             z.write(out/(name+".zip"),name+".zip")
         z.writestr("INSTALL.txt", "Extract this collection first. Upload each inner skill ZIP separately. Python 3.8+; standard library only. No order placement. See repository INSTALL.md.\n")
     for platform in ("openai","claude"):
         for name in NAMES:
-            archive(ROOT/"plugins"/platform/name, out/("%s-%s-v%s.zip" % (platform,name,VERSION)), False)
+            archive(ROOT/"plugins"/platform/name, out/("%s-%s-v%s.zip" % (platform,name,BUILD)), False)
     versioned_zips(out)
     files = sorted(out.glob("*.zip"))
     (out/"SHA256SUMS.txt").write_text("".join(hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name+"\n" for p in files),encoding="utf-8")

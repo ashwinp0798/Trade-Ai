@@ -1,3 +1,9 @@
+## v1.3.0 RC5 — packaging candidate, 2026-12-24
+
+- Generate complete OpenAI listing metadata for the full plugin and every individual module; validate mandatory non-blank text, supported category, capabilities, text limits and optional HTTPS links.
+- Expose the candidate version in manifest versions, OpenAI display names, plugin ZIP filenames, standalone collection names, versioned skill identities and diagnostics.
+- Preserve plugin IDs and trading behavior; no risk configuration changes. Hosted installation remains a separate acceptance test.
+
 ## v1.3.0 RC4 — development candidate, 2026-12-24
 
 - Saved-data scanner and option replay support 1/3/5/10/15/30/60-minute bars; daily/weekly/monthly scanner and session-aligned aggregation with incomplete-bucket exclusion.

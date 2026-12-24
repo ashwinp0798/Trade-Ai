@@ -1,6 +1,6 @@
 {
   "name": "india-options",
-  "version": "1.3.0",
+  "version": "1.3.0-rc5",
   "description": "Option-chain snapshots, strikes, calculated Greeks and historical as-of tools.",
   "author": {
     "name": "Ashwin",
@@ -11,7 +11,16 @@
   "license": "MIT",
   "skills": "./skills/",
   "interface": {
-    "displayName": "India Options",
-    "shortDescription": "Option-chain snapshots, strikes, calculated Greeks and historical as-of tools."
+    "displayName": "India Options v1.3.0-rc5",
+    "shortDescription": "Options analysis and Greeks",
+    "longDescription": "Option-chain snapshots, strikes, calculated Greeks and historical as-of tools. Analysis and paper workflows only; no real-money order placement.",
+    "developerName": "Ashwin",
+    "category": "Finance",
+    "capabilities": [
+      "Option-chain analysis",
+      "Calculated Greeks"
+    ],
+    "websiteURL": "https://github.com/ashwinp0798/Trade-Ai",
+    "supportURL": "https://github.com/ashwinp0798/Trade-Ai/issues"
   }
 }
