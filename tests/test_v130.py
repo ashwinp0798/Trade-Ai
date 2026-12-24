@@ -168,3 +168,31 @@ class Regression(unittest.TestCase):
                      "--sims",10)
         self.assertIn("insufficient diverse",out)
         self.assertIn("identical simulated outcomes",out)
+
+    def test_fyers_reported_77_row_shape(self):
+        # Synthetic representation of reported 75 regular-session rows + two zero-volume placeholders.
+        start=AT.replace(hour=9,minute=15)
+        end=AT.replace(hour=15,minute=30)
+        raw=[[ (start+timedelta(minutes=5*i)).timestamp(),100,103,99,102,0] for i in range(77)]
+        payload={"s":"ok","symbol":"NSE:NIFTY50-INDEX","candles":raw}
+        result=dataio.fyers_candles(payload,"NSE:NIFTY50-INDEX",end)
+        self.assertEqual(result["symbol"],"NIFTY")
+        self.assertEqual(result["source_symbol"],"NSE:NIFTY50-INDEX")
+        self.assertEqual(len(result["rows"]),75)
+        self.assertEqual(result["normalization"]["input_rows"],77)
+        self.assertEqual(result["normalization"]["excluded_zero_volume_postmarket"],
+                         ["2026-12-23T15:30:00+05:30","2026-12-23T15:35:00+05:30"])
+        path=self.write("normalized.json",result)
+        self.assertEqual(len(dataio.read_candles(path,"NIFTY")),75)
+        self.cli("india-scanner","scan.py","orb","--symbols","NIFTY","--bars-json",path,
+                 "--as-of",end.isoformat(),"--all")
+        raw[-1][-1]=1
+        with self.assertRaisesRegex(ValueError,"nonzero-volume post-close"):
+            dataio.fyers_candles(payload,"NSE:NIFTY50-INDEX",end)
+
+    def test_fyers_offsession_not_silently_deleted(self):
+        t=AT.replace(hour=9,minute=10)
+        payload={"s":"ok","candles":[[t.timestamp(),100,103,99,102,0],
+                                     [(t+timedelta(minutes=5)).timestamp(),100,103,99,102,0]]}
+        with self.assertRaisesRegex(ValueError,"session bar timestamp"):
+            dataio.fyers_candles(payload,"NIFTY",AT)

@@ -25,6 +25,7 @@ def main():
     raw = json.loads(a.input.read_text(encoding="utf-8-sig"))
     out = fyers_candles(raw, a.symbol, timestamp(a.as_of), a.interval, contract)
     a.output.write_text(json.dumps(out, indent=2, allow_nan=False), encoding="utf-8")
+    print(json.dumps(out["normalization"], sort_keys=True))
 if __name__ == "__main__":
     try:
         main()

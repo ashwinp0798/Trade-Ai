@@ -20,3 +20,7 @@
   cannot prove no later edits. DNS and unavailable sources are not code defects.
 - Windows compatibility covered by authored CI matrix, not executed locally. Official Claude CLI validator
   and actual ChatGPT/Claude import have not been run here.
+
+RC2: user-reported unique scanner check passed; existing unversioned installations reported engine 1.2.0.
+The exact cache/import cause remains unconfirmed. Versioned standalone packages avoid the naming collision,
+but other host installs and the real FYERS raw response handoff remain unverified.

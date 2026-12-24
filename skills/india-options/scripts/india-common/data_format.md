@@ -31,6 +31,7 @@ Run fyers_adapter.py INPUT OUTPUT --symbol EXACT_REQUEST_SYMBOL --as-of ISO --in
 When requesting an option contract, also supply --expiry DATE --kind CE/PE --strike NUMBER.
 The response may not echo the symbol; the host is responsible for binding the request metadata.
 This is a file handoff, not an authenticated MCP client. If the host cannot save the actual output, ask for an export.
+For the reported FYERS NIFTY session shape, zero-volume rows at 15:30 and 15:35 IST are excluded and listed in normalization metadata; other off-session rows or nonzero-volume post-close rows are rejected. Regular-session zero-volume index candles are retained. NSE:NIFTY50-INDEX maps to NIFTY while source_symbol retains the provider request. This behavior is covered by synthetic tests, not yet verified against the actual saved response.
 No real FYERS integration has been verified in the development environment.
 
 ## Risk and replay

@@ -8,9 +8,9 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from build_skills import ROOT, MODULES, NAMES, VERSION
+from build_skills import ROOT, MODULES, NAMES, VERSION, BUILD, VERSIONED_SUFFIX, versioned_skill_text
 
-def validate_archive(path, expected, platform=None):
+def validate_archive(path, expected, platform=None, versioned=False):
     with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(path) as z:
         names = z.namelist()
         assert z.testzip() is None, path
@@ -27,13 +27,14 @@ def validate_archive(path, expected, platform=None):
             assert obj["name"] == ("india-trader-ai" if len(expected)>1 else expected[0])
             if platform=="openai": assert obj["skills"]=="./skills/"
             root = root/"skills"
-        assert sorted(p.name for p in root.iterdir() if p.is_dir()) == sorted(expected)
+        assert sorted(p.name for p in root.iterdir() if p.is_dir()) == sorted(s+VERSIONED_SUFFIX if versioned else s for s in expected)
         for skill in expected:
-            local = root/skill
+            local = root/(skill+VERSIONED_SUFFIX if versioned else skill)
             source = ROOT/"skills"/skill
             for f in source.rglob("*"):
                 if f.is_file() and "__pycache__" not in f.parts and f.suffix!=".pyc":
-                    assert (local/f.relative_to(source)).read_bytes()==f.read_bytes(),f
+                    expected_bytes=versioned_skill_text(skill).encode("utf-8") if versioned and f.name=="SKILL.md" else f.read_bytes()
+                    assert (local/f.relative_to(source)).read_bytes()==expected_bytes,f
             for script, args in [(local/"scripts"/skill/MODULES[skill],["--help"]),
                                  (local/"scripts"/"india-common"/"diagnose.py",[]),
                                  (local/"scripts"/"india-common"/"fyers_adapter.py",["--help"])]:
@@ -41,6 +42,8 @@ def validate_archive(path, expected, platform=None):
                                  env=dict(os.environ,TRADER_DIR=str(Path(tmp)/"state")),
                                  capture_output=True,text=True,timeout=30)
                 assert r.returncode==0,(path,r.stdout,r.stderr)
+                if script.name=="diagnose.py":
+                    assert "Build: "+BUILD in r.stdout
         print("PASS",path.name,":",len(expected),"skill(s), integrity and extracted CLI execution")
 
 def main():
@@ -48,6 +51,12 @@ def main():
     p.add_argument("directory",type=Path)
     d=p.parse_args().directory
     for name in MODULES: validate_archive(d/(name+".zip"),[name])
+    for name in MODULES: validate_archive(d/(name+VERSIONED_SUFFIX+".zip"),[name],versioned=True)
+    with zipfile.ZipFile(d/("India-Trader-AI-Versioned-Skills-v"+BUILD+".zip")) as z:
+        assert z.testzip() is None
+        for name in MODULES:
+            filename=name+VERSIONED_SUFFIX+".zip"
+            assert z.read(filename)==(d/filename).read_bytes()
     for platform in ("openai","claude"):
         marketplace=ROOT/(".agents/plugins/marketplace.json" if platform=="openai" else ".claude-plugin/marketplace.json")
         entries=json.loads(marketplace.read_text(encoding="utf-8"))["plugins"]

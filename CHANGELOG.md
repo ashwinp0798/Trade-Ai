@@ -14,3 +14,12 @@
 
 ## 1.2.0
 Stable source snapshot preserved on separate baseline branch. No stable release overwritten.
+
+## 1.3.0 RC2
+- Added separately named -v130 standalone skills to diagnose/avoid older installation identity collisions.
+- Added explicit build marker 1.3.0-rc2.
+- FYERS adapter handles the reported 15:30/15:35 IST zero-volume placeholders with audited exclusion;
+  nonzero-volume post-close and other out-of-session rows still fail closed.
+- Explicit NIFTY FYERS index alias, retaining provider request symbol in normalized metadata.
+- Added synthetic 77-row session regression and versioned ZIP execution validation.
+- CI excludes unavailable Python 3.8 on ubuntu-latest; Windows Python 3.8 remains tested.

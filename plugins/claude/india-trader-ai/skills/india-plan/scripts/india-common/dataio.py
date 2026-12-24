@@ -32,6 +32,9 @@ def symbol(value):
         raise ValueError("symbol required")
     s = value.strip().upper()
     s = ALIASES.get(s, s)
+    # Explicit provider index alias; retain raw request identity in FYERS envelope.
+    if s == "NSE:NIFTY50-INDEX":
+        s = "NIFTY"
     if not re.fullmatch(r"[A-Z0-9^][A-Z0-9&._:^ -]{0,79}", s) or " " in s:
         raise ValueError("invalid symbol: %r" % value)
     return s
@@ -157,10 +160,25 @@ def fyers_candles(payload, requested_symbol, at, interval="5m", contract=None):
     if not isinstance(raw, list) or not raw:
         raise ValueError("missing FYERS candles")
     rows = []
+    excluded_postmarket = []
+    seen = set()
     for r in raw:
         if not isinstance(r, list) or len(r) != 6:
             raise ValueError("expected [epoch, O, H, L, C, V]")
         t = datetime.fromtimestamp(number(r[0], "epoch", 0), IST)
+        if t in seen:
+            raise ValueError("duplicate FYERS timestamp")
+        seen.add(t)
+        if interval == "5m":
+            if t.minute % 5 or t.second or t.microsecond:
+                raise ValueError("misaligned FYERS timestamp")
+            # Only explicit zero-volume post-close placeholder slots observed in the host report.
+            # Other out-of-session rows are still rejected by normalize_candles.
+            if t.time() in (time(15, 30), time(15, 35)):
+                if number(r[5], "volume", 0) != 0:
+                    raise ValueError("nonzero-volume post-close candle; review provider session")
+                excluded_postmarket.append(t.isoformat())
+                continue
         rows.append(dict(zip(("timestamp", "open", "high", "low", "close", "volume"),
                              (t.isoformat(), *r[1:])), symbol=s))
     bars = normalize_candles(rows, s, interval == "1d")
@@ -169,4 +187,8 @@ def fyers_candles(payload, requested_symbol, at, interval="5m", contract=None):
     if not rows:
         raise ValueError("no completed candles at as_of")
     return envelope("candles", "FYERS (request metadata supplied by host)", at, symbol=s,
-                    interval=interval, timestamp_kind="bar_start", contract=contract, rows=rows)
+                    source_symbol=requested_symbol, interval=interval, timestamp_kind="bar_start",
+                    contract=contract, rows=rows, normalization={
+                        "input_rows": len(raw), "output_rows": len(rows),
+                        "excluded_zero_volume_postmarket": excluded_postmarket,
+                        "excluded_incomplete_or_future_rows": len(bars)-len(rows)})
