@@ -146,11 +146,11 @@ def cmd_chain(a):
         sys.exit("historical as-of cannot use today's NSE chain")
     if a.as_of and not a.expiry and a.source != "json":
         sys.exit("historical analysis requires explicit --expiry")
-    exps = upcoming_expiries(a.index, frm=at.date(), n=4)
-    expiry = datetime.strptime(a.expiry, "%Y-%m-%d").date() if a.expiry else exps[0]["date"]
+    expiry = datetime.strptime(a.expiry, "%Y-%m-%d").date() if a.expiry else (None if a.source == "json" else upcoming_expiries(a.index, frm=at.date(), n=4)[0]["date"])
     spot = a.spot
     observed = at if a.source == "model" or a.as_of else None
     expected_strikes = None
+    iv_unit = "percent"
     provider = a.source
     rows, source = None, None
 
@@ -181,6 +181,9 @@ def cmd_chain(a):
         spot = snap_spot
         rows = snap.get("rows")
         expected_strikes = snap.get("expected_strikes")
+        iv_unit = snap.get("iv_unit", "percent")
+        if iv_unit not in ("percent", "fraction"):
+            sys.exit("iv_unit must be percent or fraction")
         provider = snap["source"]
         source = "json"
     elif a.source == "nse":
@@ -244,6 +247,8 @@ def cmd_chain(a):
                 for key in ("ltp", "bid", "ask", "oi", "vol", "iv"):
                     if leg.get(key) is not None:
                         leg[key] = number(leg[key], key, 0)
+                        if key == "iv" and iv_unit == "fraction":
+                            leg[key] *= 100
                 r[side] = leg
         step = infer_step([r["strike"] for r in rows], spot)
         near = min(abs(r["strike"] - spot) for r in rows)
@@ -254,7 +259,7 @@ def cmd_chain(a):
     chain = {"index": inst["name"], "spot": spot, "expiry": expiry.isoformat(),
              "asof": observed.isoformat() if observed else None, "analysis_asof": at.isoformat(),
              "schema": "trade-ai/1", "kind": "option_chain", "provider": provider,
-             "source": source, "step": step, "expected_strikes": expected_strikes,
+             "source": source, "iv_unit": "percent", "step": step, "expected_strikes": expected_strikes,
              "values": "calculated" if source == "model" else "provider-supplied",
              "lot": a.lot if a.as_of or source == "json" else a.lot or inst.get("lot"), "rate": cfg["rate"], "rows": rows}
     jsave(CHAIN_FILE(), chain)
@@ -442,11 +447,22 @@ def parse_legs(s):
         t = part.split()
         if not t:
             continue
-        if len(t) < 4:
+        if len(t) not in (4, 5):
             sys.exit("leg needs: BUY|SELL CE|PE STRIKE PREMIUM [LOTS]  got %r" % part)
-        side = 1 if t[0].upper() == "BUY" else -1
-        legs.append({"sign": side, "kind": t[1].upper(), "k": float(t[2]), "prem": float(t[3]),
-                     "lots": float(t[4]) if len(t) > 4 else 1.0})
+        side_token, kind = t[0].upper(), t[1].upper()
+        if side_token not in ("BUY", "SELL"):
+            raise ValueError("invalid side: expected BUY or SELL")
+        if kind not in ("CE", "PE"):
+            raise ValueError("invalid kind: expected CE or PE")
+        k = number(t[2], "strike", 0)
+        prem = number(t[3], "premium", 0)
+        lots = number(t[4], "lots", 0) if len(t) > 4 else 1.0
+        if k <= 0 or lots <= 0 or not lots.is_integer():
+            raise ValueError("strike and whole-number lots must be positive")
+        legs.append({"sign": 1 if side_token == "BUY" else -1, "kind": kind,
+                     "k": k, "prem": prem, "lots": lots})
+    if not legs:
+        raise ValueError("at least one payoff leg required")
     return legs
 
 
@@ -459,7 +475,9 @@ def payoff_at(legs, S, lot):
 
 
 def cmd_payoff(a):
-    lot = a.lot or instrument(a.index)["lot"]
+    lot = a.lot if a.lot is not None else instrument(a.index)["lot"]
+    if type(lot) is not int or lot <= 0:
+        raise ValueError("lot size must be a positive integer")
     legs = parse_legs(a.legs)
     ks = [L["k"] for L in legs]
     lo, hi = min(ks) * 0.9, max(ks) * 1.1

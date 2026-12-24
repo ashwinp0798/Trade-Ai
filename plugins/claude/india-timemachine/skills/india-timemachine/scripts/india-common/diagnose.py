@@ -7,7 +7,7 @@ import sys
 from inlib import DATA, http_get, bs_price, instrument
 
 VERSION = "1.3.0"
-BUILD = "1.3.0-rc3"
+BUILD = "1.3.0-rc4"
 MODULES = {"india-scanner": "scan.py", "india-news": "news.py",
            "india-options": "options.py", "india-plan": "plan.py",
            "india-timemachine": "timemachine.py"}

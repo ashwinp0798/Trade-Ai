@@ -1,10 +1,10 @@
 """Long-option candle replay, separate from theoretical Monte Carlo."""
-from datetime import timedelta, time
+from datetime import timedelta, time, datetime
 from inlib import charges, config
-from dataio import completed, bar_end, number, INTERVAL
+from dataio import completed, bar_end, number, interval_delta
 
 
-def replay_option(bars, decision_at, until, entry_limit, stop, target, lot, lots=1, cfg=None):
+def replay_option(bars, decision_at, until, entry_limit, stop, target, lot, lots=1, cfg=None, interval="5m"):
     """Assume marketable buy limit at the first next bar open only; no intrabar entry guesses.
     Stop wins ambiguous candles. Gaps through stop use the open. Target is capped at target.
     All fills are modeled from supplied OHLC, not actual broker fills.
@@ -15,16 +15,17 @@ def replay_option(bars, decision_at, until, entry_limit, stop, target, lot, lots
         raise ValueError("invalid replay plan")
     if decision_at.date() != until.date() or until <= decision_at or until.time() > time(15, 30):
         raise ValueError("replay must be within one trading session")
-    if until.minute % 5 or until.second or until.microsecond:
-        raise ValueError("replay end must align to 5-minute close")
+    step = interval_delta(interval)
+    opening = datetime.combine(decision_at.date(), time(9,15), decision_at.tzinfo)
+    if decision_at < opening or (until-opening) % step:
+        raise ValueError("replay end must align to selected session interval")
     slip = number(cfg["slippage_per_unit"], "slippage", 0)
-    selection = [b for b in completed(bars, until) if b["t"] >= decision_at]
-    first = decision_at.replace(second=0, microsecond=0)
+    selection = [b for b in completed(bars, until, interval=interval) if b["t"] >= decision_at]
+    first = opening + ((decision_at-opening)//step)*step
     if first < decision_at:
-        first += timedelta(minutes=1)
-    first += timedelta(minutes=(-first.minute) % 5)
-    expected = int((until-first).total_seconds() // 300)
-    if expected <= 0 or len(selection) != expected or any(b["t"] != first + i*INTERVAL for i,b in enumerate(selection)):
+        first += step
+    expected = (until-first)//step
+    if expected <= 0 or len(selection) != expected or any(b["t"] != first + i*step for i,b in enumerate(selection)):
         raise ValueError("missing replay candles in requested interval")
     fill = selection[0]["o"] + slip
     if fill > entry_limit:
@@ -52,6 +53,6 @@ def replay_option(bars, decision_at, until, entry_limit, stop, target, lot, lots
     fee = charges(fill*qty, exit_fill*qty, cfg)
     return {"status": "REPLAYED", "reason": reason, "entry_fill": fill, "exit_fill": exit_fill,
             "entry_at": selection[0]["t"].isoformat(), "exit_bar_start": b["t"].isoformat(),
-            "exit_known_at": bar_end(b).isoformat(), "quantity": qty, "charges": fee,
+            "exit_known_at": bar_end(b, interval=interval).isoformat(), "quantity": qty, "charges": fee,
             "pnl": (exit_fill-fill)*qty-fee, "ambiguous": ambiguous,
             "slippage_per_unit": slip}

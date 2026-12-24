@@ -71,6 +71,18 @@ class UnifiedWorkflow(unittest.TestCase):
         self.assertEqual([i['exit_code'] for i in report['stages']], [0]*5)
         self.assertLess(report['executed_pnl'], 0)
 
+    def test_all_five_plugins_multitimeframe_synthetic_replay(self):
+        first = AT.replace(hour=9, minute=15)
+        under = [self.bar(first+timedelta(minutes=i)) for i in range(45)]
+        under[16].update(high=105,close=104)
+        u=self.bars("NIFTY",under,AT); u["interval"]="1m"; self.put("underlying.json",u)
+        o=self.bars("NSE:TESTCE",[self.bar(AT,48,75,35,55,"NSE:TESTCE")],AT+timedelta(minutes=1),
+                    contract={"expiry":"2026-12-29","kind":"CE","strike":25000})
+        o["interval"]="1m"; self.put("option.json",o)
+        self.req.update(scanner_interval="1m",opening_range_minutes=15,option_interval="1m",replay_until=(AT+timedelta(minutes=1)).isoformat())
+        report=self.check("REPLAY_COMPLETE")
+        self.assertEqual(report["stages"][-1]["result"]["option_interval"],"1m")
+
     def test_risk_gate_no_order_or_replay(self):
         self.req.update(stop=10, target=124)
         report = self.check('RISK_BLOCKED')

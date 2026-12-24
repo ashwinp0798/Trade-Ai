@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from inlib import (IST, rules_banner, bs_price, config, implied_vol, instrument, jload, mean, now_ist,  # noqa: E402
                    parse_hhmm, percentile, years_to, yahoo_bars, read_bars_csv, jsave, tpath)
 
-from dataio import as_of, timestamp, completed, read_candles, load_envelope, envelope, symbol
+from dataio import as_of, timestamp, completed, read_candles, load_envelope, envelope, symbol, INTRADAY
 from option_replay import replay_option
 
 BAR_MIN = 5
@@ -184,9 +184,9 @@ def actual_replay(a, cfg):
                 or plan["symbol"] != symbol(a.index) or plan.get("mode") != "historical"):
             raise ValueError("risk plan identity/as-of mismatch")
         if plan["verdict"] == "BLOCK":
-            result = {"status": "RISK_BLOCKED", "executed_pnl": 0.0, "quantity": 0}
+            result = {"status": "RISK_BLOCKED", "executed_pnl": 0.0, "quantity": 0, "risk_approved": False, "broker_execution": False, "hypothetical_pnl": None}
             jsave(tpath("replay.json"), envelope("historical_replay", "risk plan", at,
-                                                contract=contract, **result))
+                                                contract=contract, option_interval=a.option_interval, **result))
             print("RISK_BLOCKED: zero executed P&L; no candle replay performed")
             return
         if plan["verdict"] != "PASS" or any(plan[k] != getattr(a, k) for k in ("entry", "stop", "target", "lot")):
@@ -200,14 +200,14 @@ def actual_replay(a, cfg):
         lots = 1
     if not a.option_bars or not a.option_symbol or not a.lot:
         raise ValueError("explicit option candles, contract symbol and historical lot required")
-    bars = read_candles(a.option_bars, a.option_symbol, contract=contract)
-    result = replay_option(bars, at, until, a.entry, a.stop, a.target, a.lot, lots, cfg)
+    bars = read_candles(a.option_bars, a.option_symbol, contract=contract, interval=a.option_interval)
+    result = replay_option(bars, at, until, a.entry, a.stop, a.target, a.lot, lots, cfg, interval=a.option_interval)
     result["executed_pnl"] = result["pnl"] if plan else None
     result["hypothetical_pnl"] = result["pnl"]
     result["risk_approved"] = bool(plan)
     result["broker_execution"] = False
     jsave(tpath("replay.json"), envelope("historical_replay", "supplied option OHLCV; modeled fills", at,
-                                        contract=contract, replay_until=until.isoformat(), **result))
+                                        contract=contract, option_interval=a.option_interval, replay_until=until.isoformat(), **result))
     print("HISTORICAL OPTION-CANDLE REPLAY (modeled fills, not real execution): %s" % result)
 
 
@@ -229,6 +229,7 @@ def main(argv=None):
     p.add_argument("--bars-json", help="structured underlying candles")
     p.add_argument("--as-of", help="decision timestamp with explicit offset")
     p.add_argument("--option-bars", help="actual historical option OHLCV CSV or JSON; separate replay mode")
+    p.add_argument("--option-interval", choices=INTRADAY, default="5m")
     p.add_argument("--option-symbol", help="exact provider option contract symbol")
     p.add_argument("--replay-until", help="historical cutoff with offset")
     p.add_argument("--risk-plan", help="structured plan JSON from planner")
@@ -245,8 +246,10 @@ def main(argv=None):
         if a.start:
             p.error("option replay uses --as-of, not --start")
         return actual_replay(a, cfg)
-    if a.as_of and (a.source == "yahoo" or a.start):
-        p.error("historical simulation requires saved/synthetic data and --as-of instead of --start")
+    if a.as_of and a.start:
+        p.error("historical simulation uses --as-of instead of --start")
+    if a.as_of and a.source == "yahoo":
+        p.error("historical simulation requires --source csv or synthetic")
     if a.min_sessions < 2:
         p.error("min-sessions must be at least 2")
     inst = instrument(a.index)

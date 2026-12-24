@@ -1,3 +1,10 @@
+## v1.3.0 RC4 — development candidate, 2026-12-24
+
+- Saved-data scanner and option replay support 1/3/5/10/15/30/60-minute bars; daily/weekly/monthly scanner and session-aligned aggregation with incomplete-bucket exclusion.
+- Updated official 2026 and 2027 NSE F&O regular-session holidays; unknown automatic expiry years fail closed.
+- Invalid payoff sides, leg inputs and lot sizes rejected; explicit structured IV units; visible forming range; clearer historical news and simulation validation.
+- Independent offline multi-timeframe ORB/ITM/ATM/OTM harness; genuine FYERS QA results in RC4_STATUS.md. No risk configuration changes.
+
 ## v1.3.0 RC3 — local candidate, 2026-12-24
 
 - Unified workflow QA addendum: fail-closed future-as-of saved-news rejection, one unit regression and seven isolated synthetic cross-plugin tests. See `UNIFIED_E2E_REPORT_V1.3-RC3.md`.
