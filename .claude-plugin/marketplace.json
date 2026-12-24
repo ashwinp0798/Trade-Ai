@@ -1,21 +1,44 @@
 {
-  "$schema": "https://www.schemastore.org/claude-code-marketplace.json",
   "name": "india-trader-marketplace",
   "owner": {
-    "name": "Ashwin",
-    "url": "https://github.com/ashwinp0798"
-  },
-  "description": "India Trader AI plugins for NSE, BSE and F&O trading analysis",
-  "metadata": {
-    "description": "India Trader AI plugins for NSE, BSE and F&O trading analysis"
+    "name": "Ashwin"
   },
   "plugins": [
     {
       "name": "india-trader-ai",
-      "source": "./",
-      "description": "Indian stock market scanner, news, options analysis, risk planner and trading simulator. Analysis only: never places orders.",
-      "category": "finance",
-      "tags": ["india", "nse", "bse", "options", "nifty", "risk-management"]
+      "source": "./plugins/claude/india-trader-ai",
+      "description": "Indian market analysis, risk planning, historical option replay and simulation. No order placement.",
+      "category": "finance"
+    },
+    {
+      "name": "india-scanner",
+      "source": "./plugins/claude/india-scanner",
+      "description": "Indian market chart scanner, daily strategies and validated opening-range breakout.",
+      "category": "finance"
+    },
+    {
+      "name": "india-news",
+      "source": "./plugins/claude/india-news",
+      "description": "Market RSS and saved-news snapshots with timestamp validation.",
+      "category": "finance"
+    },
+    {
+      "name": "india-options",
+      "source": "./plugins/claude/india-options",
+      "description": "Option-chain snapshots, strikes, calculated Greeks and historical as-of tools.",
+      "category": "finance"
+    },
+    {
+      "name": "india-plan",
+      "source": "./plugins/claude/india-plan",
+      "description": "Long-option risk planning, cost estimates and position-size restrictions.",
+      "category": "finance"
+    },
+    {
+      "name": "india-timemachine",
+      "source": "./plugins/claude/india-timemachine",
+      "description": "Historical option-candle replay and separate theoretical simulations.",
+      "category": "finance"
     }
   ]
 }

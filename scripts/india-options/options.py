@@ -5,6 +5,7 @@ Standard library only. Never places an order."""
 import argparse
 import csv
 import io
+import math
 import os
 import sys
 from datetime import datetime, date, timedelta
@@ -14,11 +15,14 @@ from inlib import (IST, DAYNAME, rules_banner, atm_strike, bs_greeks, bs_price, 
                    infer_step, instrument, jload, jsave, moneyness, nse_json, now_ist,
                    round_tick, table, tpath, upcoming_expiries, years_to, yahoo_bars)
 
+from dataio import as_of, timestamp, symbol, number, load_envelope
+
 CHAIN_FILE = lambda: tpath("chain.json")  # noqa: E731
 
 DATA_LABEL = {
     "nse": "LIVE/near-live: fetched from NSE at the 'asof' time (NSE data can lag or be incomplete)",
     "csv": "SNAPSHOT: from a CSV you exported, so its age is whatever the export time was (not known to this tool)",
+    "json": "SNAPSHOT: structured option-chain rows supplied by host; coverage may be partial",
     "model": "THEORETICAL: Black-Scholes model prices, NOT market quotes",
 }
 
@@ -32,7 +36,8 @@ def _num(x):
     if s in ("", "-", "--", "nan", "None"):
         return None
     try:
-        return float(s)
+        n = float(s)
+        return n if math.isfinite(n) else None
     except ValueError:
         return None
 
@@ -136,9 +141,17 @@ def model_chain(spot, step, expiry, iv, skew, n, rate, now=None):
 def cmd_chain(a):
     inst = instrument(a.index)
     cfg = config()
-    exps = upcoming_expiries(a.index, n=4)
+    at = as_of(a.as_of)
+    if a.as_of and a.source == "nse":
+        sys.exit("historical as-of cannot use today's NSE chain")
+    if a.as_of and not a.expiry and a.source != "json":
+        sys.exit("historical analysis requires explicit --expiry")
+    exps = upcoming_expiries(a.index, frm=at.date(), n=4)
     expiry = datetime.strptime(a.expiry, "%Y-%m-%d").date() if a.expiry else exps[0]["date"]
     spot = a.spot
+    observed = at if a.source == "model" or a.as_of else None
+    expected_strikes = None
+    provider = a.source
     rows, source = None, None
 
     if a.source == "csv":
@@ -149,6 +162,27 @@ def cmd_chain(a):
         except (ValueError, OSError) as e:
             sys.exit("could not read the CSV: %s" % e)
         source = "csv"
+    elif a.source == "json":
+        if not a.json:
+            sys.exit("--source json requires --json")
+        snap = load_envelope(a.json, "option_chain")
+        if symbol(snap.get("symbol")) != symbol(a.index):
+            sys.exit("option chain symbol mismatch")
+        observed = timestamp(snap["as_of"])
+        if observed > at:
+            sys.exit("option chain snapshot is after analysis as-of")
+        snap_expiry = date.fromisoformat(snap["expiry"])
+        if a.expiry and expiry != snap_expiry:
+            sys.exit("option chain expiry mismatch")
+        expiry = snap_expiry
+        snap_spot = number(snap.get("spot"), "spot", 0.01)
+        if spot is not None and spot != snap_spot:
+            sys.exit("option chain spot mismatch")
+        spot = snap_spot
+        rows = snap.get("rows")
+        expected_strikes = snap.get("expected_strikes")
+        provider = snap["source"]
+        source = "json"
     elif a.source == "nse":
         sym = inst.get("nse_symbol")
         if not sym:
@@ -164,6 +198,7 @@ def cmd_chain(a):
                 rows, sp = parse_nse_json(nse_json(u), expiry)
                 spot = spot or sp
                 source = "nse"
+                observed = now_ist()
                 break
             except Exception as e:  # noqa: BLE001
                 last = e
@@ -184,11 +219,32 @@ def cmd_chain(a):
         else:
             sys.exit("pass --spot")
 
+    spot = number(spot, "spot", 0.01)
+    if years_to(expiry, at) <= 0:
+        sys.exit("contract already expired at analysis as-of")
+    if a.lot is not None and a.lot <= 0:
+        sys.exit("lot must be positive")
     step = inst.get("step") or None
     if rows is None:
         step = step or 50.0
-        rows = model_chain(spot, step, expiry, a.iv / 100.0, a.skew / 100.0, a.n, cfg["rate"])
+        rows = model_chain(spot, step, expiry, a.iv / 100.0, a.skew / 100.0, a.n, cfg["rate"], at)
     else:
+        if not isinstance(rows, list) or not rows:
+            sys.exit("empty option-chain snapshot")
+        seen = set()
+        for r in rows:
+            r["strike"] = number(r.get("strike"), "strike", 0.01)
+            if r["strike"] in seen:
+                sys.exit("duplicate strike")
+            seen.add(r["strike"])
+            for side in ("CE", "PE"):
+                leg = r.get(side) or {}
+                if not isinstance(leg, dict):
+                    sys.exit("invalid option leg")
+                for key in ("ltp", "bid", "ask", "oi", "vol", "iv"):
+                    if leg.get(key) is not None:
+                        leg[key] = number(leg[key], key, 0)
+                r[side] = leg
         step = infer_step([r["strike"] for r in rows], spot)
         near = min(abs(r["strike"] - spot) for r in rows)
         if near > 0.1 * spot:
@@ -196,8 +252,11 @@ def cmd_chain(a):
                      "or a misparsed chain. Not saving it." % (spot, near))
 
     chain = {"index": inst["name"], "spot": spot, "expiry": expiry.isoformat(),
-             "asof": now_ist().isoformat(timespec="seconds"), "source": source, "step": step,
-             "lot": a.lot or inst.get("lot"), "rate": cfg["rate"], "rows": rows}
+             "asof": observed.isoformat() if observed else None, "analysis_asof": at.isoformat(),
+             "schema": "trade-ai/1", "kind": "option_chain", "provider": provider,
+             "source": source, "step": step, "expected_strikes": expected_strikes,
+             "values": "calculated" if source == "model" else "provider-supplied",
+             "lot": a.lot if a.as_of or source == "json" else a.lot or inst.get("lot"), "rate": cfg["rate"], "rows": rows}
     jsave(CHAIN_FILE(), chain)
     print("%s %s  spot %.2f  step %g  lot %s  strikes %d  source=%s  -> %s" % (
         inst["name"], expiry, spot, step, chain["lot"], len(rows), source, CHAIN_FILE()))
@@ -218,7 +277,7 @@ def load_chain():
 def ltp_of(leg):
     if not leg:
         return None
-    if leg.get("ltp"):
+    if leg.get("ltp") is not None:
         return leg["ltp"]
     b, k = leg.get("bid"), leg.get("ask")
     return round((b + k) / 2, 2) if b and k else None
@@ -229,8 +288,8 @@ def ladder_rows(c, kind, n):
     by = {r["strike"]: r for r in c["rows"]}
     spot, step = c["spot"], c["step"]
     atm = min(strikes, key=lambda s: abs(s - atm_strike(spot, step)))
-    T = years_to(datetime.strptime(c["expiry"], "%Y-%m-%d").date())
-    lot = c.get("lot") or 1
+    T = years_to(date.fromisoformat(c["expiry"]), timestamp(c["asof"])) if c.get("asof") else None
+    lot = c.get("lot")
     i0 = strikes.index(atm)
     out = []
     # ITM first, then ATM, then OTM: for calls ITM is below spot, for puts above
@@ -243,7 +302,7 @@ def ladder_rows(c, kind, n):
         p = ltp_of(leg)
         if p is None:
             continue
-        iv = implied_vol(p, spot, k, T, c["rate"], 0.0, kind)
+        iv = implied_vol(p, spot, k, T, c["rate"], 0.0, kind) if T is not None else None
         g = bs_greeks(spot, k, T, c["rate"], 0.0, iv, kind) if iv else {}
         intr = max(spot - k, 0.0) if kind == "CE" else max(k - spot, 0.0)
         be = k + p if kind == "CE" else k - p
@@ -253,8 +312,8 @@ def ladder_rows(c, kind, n):
             "iv": "%.1f" % (iv * 100) if iv else "-",
             "gamma": "%.5f" % g["gamma"] if g else "-", "vega": "%.2f" % g["vega"] if g else "-",
             "delta": "%.2f" % g["delta"] if g else "-",
-            "theta_lot": "%.0f" % (g["theta"] * lot) if g else "-",
-            "cost_lot": "%.0f" % (p * lot),
+            "theta_lot": "%.0f" % (g["theta"] * lot) if g and lot else "-",
+            "cost_lot": "%.0f" % (p * lot) if lot else "-",
             "breakeven": "%.0f" % be,
             "dist_pct": "%+.2f" % ((k - spot) / spot * 100),
             "oi": format(int(leg["oi"]), ",") if leg.get("oi") is not None else "-",
@@ -275,11 +334,14 @@ GREEK_COLS = [("gamma", "gamma", 8, "r"), ("vega/pt", "vega", 7, "r")]
 def cmd_ladder(a):
     c = load_chain()
     d = datetime.strptime(c["expiry"], "%Y-%m-%d").date()
-    print("%s  spot %.2f  expiry %s (%s, %.1f days)  lot %s  source=%s" % (
+    print("%s  spot %.2f  expiry %s (%s, %s days)  lot %s  source=%s" % (
         c["index"], c["spot"], c["expiry"], DAYNAME[d.weekday()],
-        years_to(d) * 365, c.get("lot"), c["source"]))
+        ("%.1f" % (years_to(d, timestamp(c["asof"])) * 365)) if c.get("asof") else "unknown", c.get("lot"), c["source"]))
     print("DATA: %s. Chain as of %s." % (DATA_LABEL.get(c["source"], c["source"]), c.get("asof")))
-    print(rules_banner())
+    if c.get("provider"):
+        print("Input provenance: %s" % c["provider"])
+    print("IV/Greeks: calculated from premium at snapshot time; if LTP missing, bid/ask midpoint is calculated, not a trade. OI/premium are input values unless model.")
+    print(rules_banner(timestamp(c["asof"]).date() if c.get("asof") else None))
     cols = LADDER_COLS[:7] + GREEK_COLS + LADDER_COLS[7:] if a.greeks else LADDER_COLS
     for kind in (["CE", "PE"] if a.side == "both" else [a.side]):
         print("\n%s  (ITM -> ATM -> OTM)" % ("CALLS" if kind == "CE" else "PUTS"))
@@ -290,7 +352,23 @@ def cmd_ladder(a):
         print("NOTE: model prices, not market quotes.")
 
 
+def valid_oi(rows):
+    return bool(rows) and all(
+        isinstance(r.get(side, {}).get("oi"), (float, int))
+        and math.isfinite(r[side]["oi"]) and r[side]["oi"] >= 0
+        for r in rows for side in ("CE", "PE"))
+
+
+def full_chain_oi(c):
+    expected = c.get("expected_strikes")
+    return (c.get("source") == "json" and isinstance(expected, list) and len(expected) >= 2
+            and len(expected) == len(set(expected)) == len(c["rows"])
+            and set(expected) == {r["strike"] for r in c["rows"]} and valid_oi(c["rows"]))
+
+
 def max_pain(rows):
+    if not valid_oi(rows):
+        return None
     ks = [r["strike"] for r in rows]
     best = None
     for k in ks:
@@ -312,13 +390,15 @@ def cmd_summary(a):
     ce, pe = ltp_of(r0["CE"]), ltp_of(r0["PE"])
     print("%s  spot %.2f  expiry %s  source=%s" % (c["index"], spot, c["expiry"], c["source"]))
     print("DATA: %s. Chain as of %s." % (DATA_LABEL.get(c["source"], c["source"]), c.get("asof")))
-    if ce and pe:
+    if c.get("provider"):
+        print("Input provenance: %s" % c["provider"])
+    if ce is not None and pe is not None:
         s = ce + pe
         print("ATM %g straddle: %.2f + %.2f = %.2f (%.2f%% of spot). The market is pricing roughly "
               "%.0f to %.0f by expiry." % (atm, ce, pe, s, s / spot * 100, spot - s, spot + s))
     coi = sum((r["CE"].get("oi") or 0) for r in rows)
     poi = sum((r["PE"].get("oi") or 0) for r in rows)
-    if coi and poi:
+    if full_chain_oi(c) and coi > 0:
         print("PCR (put OI / call OI): %.2f   total call OI %s, put OI %s" % (poi / coi, format(int(coi), ","), format(int(poi), ",")))
         top_c = sorted(rows, key=lambda r: -(r["CE"].get("oi") or 0))[:3]
         top_p = sorted(rows, key=lambda r: -(r["PE"].get("oi") or 0))[:3]
@@ -329,7 +409,7 @@ def cmd_summary(a):
         print("Max pain: %g" % max_pain(rows))
         print("OI levels are context, not predictions. Price can and does go through them.")
     else:
-        print("No OI in this chain (model source or CSV without OI): PCR, OI walls and max pain skipped.")
+        print("Full-chain coverage and OI not established: PCR, OI walls and max pain skipped.")
 
 
 # ---------- calculator and payoff ----------
@@ -337,7 +417,7 @@ def cmd_summary(a):
 def cmd_price(a):
     cfg = config()
     exp = datetime.strptime(a.expiry, "%Y-%m-%d").date() if a.expiry else None
-    T = years_to(exp) if exp else a.days / 365.0
+    T = years_to(exp, as_of(a.as_of)) if exp else a.days / 365.0
     iv = a.iv / 100.0 if a.iv else None
     p = a.premium
     if iv is None and p is not None:
@@ -418,27 +498,28 @@ def cmd_expiries(a):
     inst = instrument(a.index)
     print("%s (%s)  lot %s  %s" % (inst["name"], inst["exchange"], inst.get("lot"),
                                   "weekly+monthly" if inst.get("weekly") else "monthly only"))
-    today = now_ist().date()
-    for e in upcoming_expiries(a.index, n=a.n):
+    today = as_of(a.as_of).date()
+    for e in upcoming_expiries(a.index, frm=today, n=a.n):
         d = e["date"]
         print("  %s %s  %-7s  in %2d days%s" % (d, DAYNAME[d.weekday()], e["kind"], (d - today).days,
               "  (moved earlier: %s is a holiday)" % e["raw"] if e["shifted"] else ""))
     if inst.get("lot_note"):
         print("note: " + inst["lot_note"])
-    print(rules_banner())
+    print(rules_banner(today))
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     sp = p.add_subparsers(dest="cmd", required=True)
 
-    s = sp.add_parser("expiries"); s.add_argument("index"); s.add_argument("-n", type=int, default=5)
+    s = sp.add_parser("expiries"); s.add_argument("index"); s.add_argument("-n", type=int, default=5); s.add_argument("--as-of")
     s.set_defaults(f=cmd_expiries)
 
     s = sp.add_parser("chain")
     s.add_argument("index"); s.add_argument("--expiry")
-    s.add_argument("--source", choices=["nse", "csv", "model"], default="nse")
-    s.add_argument("--csv"); s.add_argument("--spot", type=float); s.add_argument("--lot", type=int)
+    s.add_argument("--source", choices=["nse", "csv", "json", "model"], default="nse")
+    s.add_argument("--as-of", help="ISO-8601 time with offset; CSV timestamp asserted by user")
+    s.add_argument("--json"); s.add_argument("--csv"); s.add_argument("--spot", type=float); s.add_argument("--lot", type=int)
     s.add_argument("--iv", type=float, default=14.0, help="model source: IV in percent")
     s.add_argument("--skew", type=float, default=0.0, help="model: extra IV pct per 100%% moneyness distance")
     s.add_argument("-n", type=int, default=12, help="model: strikes each side")
@@ -453,7 +534,7 @@ def main(argv=None):
     s = sp.add_parser("price")
     s.add_argument("--kind", choices=["CE", "PE"], required=True)
     s.add_argument("--spot", type=float, required=True); s.add_argument("--strike", type=float, required=True)
-    s.add_argument("--expiry"); s.add_argument("--days", type=float, default=7.0)
+    s.add_argument("--as-of"); s.add_argument("--expiry"); s.add_argument("--days", type=float, default=7.0)
     s.add_argument("--iv", type=float); s.add_argument("--premium", type=float); s.add_argument("--index")
     s.set_defaults(f=cmd_price)
 
@@ -461,7 +542,10 @@ def main(argv=None):
     s.add_argument("--index", default="NIFTY"); s.add_argument("--lot", type=int); s.set_defaults(f=cmd_payoff)
 
     a = p.parse_args(argv)
-    a.f(a)
+    try:
+        a.f(a)
+    except (ValueError, OSError, KeyError, TypeError) as e:
+        sys.exit("DATA UNAVAILABLE: %s" % e)
 
 
 if __name__ == "__main__":

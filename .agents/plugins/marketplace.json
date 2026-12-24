@@ -1,0 +1,80 @@
+{
+  "name": "india-trader-openai",
+  "interface": {
+    "displayName": "India Trader AI"
+  },
+  "plugins": [
+    {
+      "name": "india-trader-ai",
+      "source": {
+        "source": "local",
+        "path": "./plugins/openai/india-trader-ai"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Finance"
+    },
+    {
+      "name": "india-scanner",
+      "source": {
+        "source": "local",
+        "path": "./plugins/openai/india-scanner"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Finance"
+    },
+    {
+      "name": "india-news",
+      "source": {
+        "source": "local",
+        "path": "./plugins/openai/india-news"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Finance"
+    },
+    {
+      "name": "india-options",
+      "source": {
+        "source": "local",
+        "path": "./plugins/openai/india-options"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Finance"
+    },
+    {
+      "name": "india-plan",
+      "source": {
+        "source": "local",
+        "path": "./plugins/openai/india-plan"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Finance"
+    },
+    {
+      "name": "india-timemachine",
+      "source": {
+        "source": "local",
+        "path": "./plugins/openai/india-timemachine"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Finance"
+    }
+  ]
+}

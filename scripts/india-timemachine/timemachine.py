@@ -16,7 +16,10 @@ from datetime import datetime, timedelta, time as dtime
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "india-common"))
 from inlib import (IST, rules_banner, bs_price, config, implied_vol, instrument, jload, mean, now_ist,  # noqa: E402
-                   parse_hhmm, percentile, years_to, yahoo_bars, read_bars_csv)
+                   parse_hhmm, percentile, years_to, yahoo_bars, read_bars_csv, jsave, tpath)
+
+from dataio import as_of, timestamp, completed, read_candles, load_envelope, envelope, symbol
+from option_replay import replay_option
 
 BAR_MIN = 5
 
@@ -165,6 +168,49 @@ def verdict(mc, hist):
     return "%s; %s. Add charges and slippage, which this does not." % (s, ev)
 
 
+def actual_replay(a, cfg):
+    at, until = timestamp(a.as_of), timestamp(a.replay_until)
+    if until > now_ist():
+        raise ValueError("replay cutoff is in the future")
+    expiry = datetime.strptime(a.expiry, "%Y-%m-%d").date()
+    contract = {"expiry": a.expiry, "kind": a.kind, "strike": a.strike}
+    if years_to(expiry, at) <= 0 or until.date() > expiry:
+        raise ValueError("invalid replay expiry")
+    if until.time() > parse_hhmm(cfg["flat_by"]):
+        raise ValueError("replay end exceeds configured flat-by")
+    plan = load_envelope(a.risk_plan, "risk_plan") if a.risk_plan else None
+    if plan:
+        if (timestamp(plan["as_of"]) != at or plan["contract"] != contract
+                or plan["symbol"] != symbol(a.index) or plan.get("mode") != "historical"):
+            raise ValueError("risk plan identity/as-of mismatch")
+        if plan["verdict"] == "BLOCK":
+            result = {"status": "RISK_BLOCKED", "executed_pnl": 0.0, "quantity": 0}
+            jsave(tpath("replay.json"), envelope("historical_replay", "risk plan", at,
+                                                contract=contract, **result))
+            print("RISK_BLOCKED: zero executed P&L; no candle replay performed")
+            return
+        if plan["verdict"] != "PASS" or any(plan[k] != getattr(a, k) for k in ("entry", "stop", "target", "lot")):
+            raise ValueError("risk plan must approve identical inputs")
+        lots = plan["approved_lots"]
+        if type(lots) is not int or lots <= 0 or plan.get("approved_qty") != lots*a.lot:
+            raise ValueError("invalid approved quantity")
+        if plan.get("risk_config") != cfg or plan.get("slippage_per_unit") != cfg["slippage_per_unit"]:
+            raise ValueError("risk plan and replay configuration mismatch")
+    else:
+        lots = 1
+    if not a.option_bars or not a.option_symbol or not a.lot:
+        raise ValueError("explicit option candles, contract symbol and historical lot required")
+    bars = read_candles(a.option_bars, a.option_symbol, contract=contract)
+    result = replay_option(bars, at, until, a.entry, a.stop, a.target, a.lot, lots, cfg)
+    result["executed_pnl"] = result["pnl"] if plan else None
+    result["hypothetical_pnl"] = result["pnl"]
+    result["risk_approved"] = bool(plan)
+    result["broker_execution"] = False
+    jsave(tpath("replay.json"), envelope("historical_replay", "supplied option OHLCV; modeled fills", at,
+                                        contract=contract, replay_until=until.isoformat(), **result))
+    print("HISTORICAL OPTION-CANDLE REPLAY (modeled fills, not real execution): %s" % result)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--index", required=True)
@@ -180,21 +226,40 @@ def main(argv=None):
     p.add_argument("--sims", type=int, default=10000); p.add_argument("--seed", type=int, default=1)
     p.add_argument("--source", choices=["yahoo", "csv", "synthetic"], default="yahoo")
     p.add_argument("--bars-csv", help="user-supplied historical 5-minute OHLCV CSV")
+    p.add_argument("--bars-json", help="structured underlying candles")
+    p.add_argument("--as-of", help="decision timestamp with explicit offset")
+    p.add_argument("--option-bars", help="actual historical option OHLCV CSV or JSON; separate replay mode")
+    p.add_argument("--option-symbol", help="exact provider option contract symbol")
+    p.add_argument("--replay-until", help="historical cutoff with offset")
+    p.add_argument("--risk-plan", help="structured plan JSON from planner")
+    p.add_argument("--min-sessions", type=int, default=20, help="minimum diverse historical sessions for model verdict")
     p.add_argument("--vol", type=float, default=0.13, help="synthetic only: annual vol, e.g. 0.13")
     p.add_argument("--lot", type=int)
     p.add_argument("--scenarios", action="store_true", help="also print a spot-move / time / IV what-if grid")
     a = p.parse_args(argv)
 
     cfg = config()
+    if a.option_bars or a.risk_plan or a.replay_until:
+        if not a.as_of or not a.replay_until:
+            p.error("option replay requires --as-of and --replay-until")
+        if a.start:
+            p.error("option replay uses --as-of, not --start")
+        return actual_replay(a, cfg)
+    if a.as_of and (a.source == "yahoo" or a.start):
+        p.error("historical simulation requires saved/synthetic data and --as-of instead of --start")
+    if a.min_sessions < 2:
+        p.error("min-sessions must be at least 2")
     inst = instrument(a.index)
-    lot = a.lot or inst.get("lot")
-    if not lot:
+    lot = a.lot if a.as_of else a.lot or inst.get("lot")
+    if not isinstance(lot, int) or lot <= 0:
         sys.exit("lot size unknown: pass --lot")
     expiry = datetime.strptime(a.expiry, "%Y-%m-%d").date()
-    now = now_ist()
+    now = as_of(a.as_of)
     if a.start:
         h, m = a.start.split(":")
         now = now.replace(hour=int(h), minute=int(m), second=0, microsecond=0)
+    if years_to(expiry, now) <= 0:
+        sys.exit("expired contract at analysis as-of")
     flat = parse_hhmm(a.flat_by or cfg["flat_by"])
 
     if a.source == "yahoo":
@@ -206,19 +271,23 @@ def main(argv=None):
                 raise ValueError("empty bar history")
         except Exception as e:
             sys.exit("DATA UNAVAILABLE: Yahoo fetch failed: %s. Provide historical CSV or explicitly use synthetic mode." % e)
-        pool = returns_by_slot(bars)
+        bars = completed(bars, now)
+        pool = returns_by_slot([b for b in bars if b["t"].date() < now.date()])
         spot = a.spot or bars[-1]["c"]
         src = "%s 5-minute bars, %d sessions" % (inst["yahoo"], len({b["t"].date() for b in bars}))
     elif a.source == "csv":
-        if not a.bars_csv or not a.spot:
+        if not (a.bars_csv or a.bars_json) or not a.spot:
             sys.exit("--source csv needs --bars-csv FILE and explicit --spot")
         try:
-            bars = read_bars_csv(a.bars_csv, a.index)
+            bars = read_candles(a.bars_csv or a.bars_json, a.index)
+            bars = [b for b in completed(bars, now) if b["t"].date() < now.date()]
+            if not bars:
+                raise ValueError("no completed prior sessions")
             pool = returns_by_slot(bars)
         except (OSError, ValueError) as e:
-            sys.exit("DATA UNAVAILABLE: invalid historical CSV: %s" % e)
+            sys.exit("DATA UNAVAILABLE: invalid historical candles: %s" % e)
         spot = a.spot
-        src = "user CSV, %d sessions, %s to %s" % (len({b["t"].date() for b in bars}), bars[0]["t"], bars[-1]["t"])
+        src = "user %s, %d sessions, %s to %s" % ("JSON" if a.bars_json else "CSV", len({b["t"].date() for b in bars}), bars[0]["t"], bars[-1]["t"])
     else:
         if not a.spot:
             sys.exit("--spot is required with --source synthetic")
@@ -238,15 +307,28 @@ def main(argv=None):
         sys.exit("less than two 5-minute bars left before %s" % flat.strftime("%H:%M"))
 
     if a.source == "csv" and any(not pool.get("%02d:%02d" % (m // 60, m % 60)) for m in slots):
-        sys.exit("DATA UNAVAILABLE: CSV lacks observations for one or more requested 5-minute slots")
-    mc = summarize(monte_carlo(pool, slots, now, prm, a.sims, a.seed), prm, lot)
+        sys.exit("DATA UNAVAILABLE: saved candles lack observations for one or more requested 5-minute slots")
+    paths = monte_carlo(pool, slots, now, prm, a.sims, a.seed)
+    mc = summarize(paths, prm, lot)
     hs = replay(pool, slots, now, prm)
+    keys = ["%02d:%02d" % (m//60, m%60) for m in slots]
+    dates = set.intersection(*(set(pool[k]) for k in keys))
+    diversity = len({tuple(pool[k][d] for k in keys) for d in dates})
+    reliable = len(dates) >= a.min_sessions and diversity >= a.min_sessions and a.source != "synthetic"
+    if not reliable:
+        print("WARNING: insufficient diverse actual historical sessions (%d complete, %d distinct paths); model frequencies are not usable estimates." % (len(dates), diversity))
+    if len(set(paths)) == 1:
+        print("WARNING: identical simulated outcomes; do not interpret frequencies as statistical evidence.")
+    jsave(tpath("simulation.json"), envelope("simulation", src, now, model_only=True,
+                                           sufficient_history=reliable, complete_sessions=len(dates),
+                                           distinct_paths=diversity, metrics=mc))
+
     print("%s %s %g %s   entry %.2f stop %.2f target %.2f   lot %d   IV %.1f%% (held constant)" % (
         inst["name"], a.expiry, a.strike, a.kind, a.entry, a.stop, a.target, lot, iv * 100))
     print("Spot %.2f   from %s to %s IST (%d bars)   data: %s" % (spot, now.strftime("%H:%M"),
                                                                flat.strftime("%H:%M"), len(slots), src))
     print("DATA LABEL: %s" % ("SIMULATED/OFFLINE (synthetic returns, not market history)" if a.source == "synthetic"
-                              else ("SNAPSHOT/HISTORICAL user-supplied CSV; " if a.source == "csv" else "HISTORICAL underlying bars (Yahoo, unofficial, may lag); ") +
+                              else (("SNAPSHOT/HISTORICAL user-supplied %s; " % ("JSON" if a.bars_json else "CSV")) if a.source == "csv" else "HISTORICAL underlying bars (Yahoo, unofficial, may lag); ") +
                                    "option prices are THEORETICAL Black-Scholes, not historical option quotes"))
     print("Inputs the tool did not verify: spot (%s), entry premium, stop, target." % (
         "you gave it" if a.spot else "last Yahoo bar"))
@@ -258,14 +340,14 @@ def main(argv=None):
         mc["mean_pnl_lot"], mc["p10"], mc["p50"], mc["p90"], mc["mean_R"]))
     if hs:
         h = summarize(hs, prm, lot)
-        print("\nReplay of %d %s paths on today's contract:" % (
+        print("\nReplay of %d %s paths on the analysis-date contract (theoretical):" % (
             h["n"], "SYNTHETIC" if a.source == "synthetic" else "real past sessions'"))
         print("  target first %d   stop first %d   neither %d   (mean per lot Rs %+.0f)" % (
             round(h["p_target"] * h["n"]), round(h["p_stop"] * h["n"]), round(h["p_flat"] * h["n"]),
             h["mean_pnl_lot"]))
     if a.scenarios:
         print_scenarios(scenario_grid(spot, a.strike, a.kind, expiry, a.entry, iv, cfg["rate"], now, flat, lot))
-    print("\nVerdict: " + verdict(mc, None))
+    print("\nVerdict: " + (verdict(mc, None) if reliable else "INSUFFICIENT EVIDENCE / HYPOTHETICAL ONLY"))
     print("These percentages are frequencies in a MODEL based on the stated input source. They are not "
           "probabilities of what will happen and not a guarantee.")
     print("Caveats: IV is held constant (a real IV crush or spike changes everything); no gaps, halts or "
@@ -274,4 +356,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, OSError, KeyError, TypeError) as e:
+        sys.exit("DATA UNAVAILABLE: %s" % e)

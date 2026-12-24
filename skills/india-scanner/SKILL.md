@@ -21,6 +21,14 @@ This skill includes its own executable and shared data. It does NOT run by itsel
 6. Check the exit code, stderr and output. Report actual output; never fill gaps from memory or claim execution if no tool ran. A nonzero exit or unavailable source is not a successful live result. Never bypass network policy.
 7. Offline: `universe nifty50` and `universe banknifty` return bundled SNAPSHOT lists only. Daily/ORB and F&O download require data; if Yahoo/NSE fails, report unavailable, not zero setups. With a user-provided OHLCV CSV, use --bars-csv FILE; do not invent bars.
 
+## v1.3.0 structured handoff and historical safety
+
+Use a new writable run directory (or a common TRADER_DIR) for this workflow. Never reuse stale output from a failed command. Call FYERS MCP in the host only if it is available and authorized; save its unmodified history response as JSON using the actual tool output. The Python scripts cannot call MCP tools. Run the bundled scripts/india-common/fyers_adapter.py with the captured file, output path, exact request symbol, interval and timezone-aware as-of. For options include expiry, kind and strike. Do not reconstruct absent rows or convert a quote into a candle. JSON envelope details are in scripts/india-common/data_format.md.
+
+Use --bars-json FILE and --as-of ISO_TIMESTAMP for historical scanner runs; use a complete opening range. The signal_at timestamp is candle CLOSE, not the displayed start time. No future/incomplete bars are eligible.
+
+For unified analysis, execute Scanner -> News -> Options -> Risk Planner -> Historical Replay -> Final Report. Stop on missing required data; risk BLOCK is a valid result and actual executed P&L stays zero. Live and paper results are analysis only. If the host does not expose bundled scripts, stop and use the standalone skill ZIP instead. Verify the installed executable with --help and the diagnostic before performing analysis.
+
 ## Commands
 
 Replace example inputs with the user’s actual requested symbols and parameters.

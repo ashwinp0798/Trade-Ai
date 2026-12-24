@@ -69,7 +69,9 @@ class Manifests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)), "duplicate plugin names")
         p = jread(".claude-plugin", "plugin.json")
         for e in m["plugins"]:
-            self.assertEqual(e["name"], p["name"])
+            target = jread(e["source"], ".claude-plugin", "plugin.json")
+            self.assertEqual(e["name"], target["name"])
+            self.assertEqual(target["version"], p["version"])
             self.assertTrue(e["source"].startswith("./") or e["source"] == ".")
             self.assertNotIn("..", e["source"])
             self.assertTrue(os.path.isdir(os.path.normpath(os.path.join(ROOT, e["source"]))))
@@ -161,7 +163,7 @@ class Portability(unittest.TestCase):
 
     def test_no_shell_invocation_and_no_third_party_imports(self):
         std_ok = {"argparse", "csv", "gzip", "io", "json", "math", "os", "random", "re", "sys", "time", "http",
-                  "urllib", "datetime", "email", "xml", "inlib", "options", "scan", "plan", "timemachine", "news"}
+                  "urllib", "datetime", "email", "xml", "inlib", "options", "scan", "plan", "timemachine", "news", "dataio", "option_replay", "pathlib"}
         for f in self.pyfiles():
             src = read(f)
             self.assertNotIn("subprocess", src)

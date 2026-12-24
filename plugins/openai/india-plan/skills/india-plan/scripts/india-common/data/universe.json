@@ -1,0 +1,5 @@
+{
+  "_note": "SNAPSHOT of index members, typed from memory of the 2025 lists. Index membership changes twice a year, and companies get renamed or demerged. Verify against NSE's index factsheet, or pass --symbols / a file. TATAMOTORS is left out on purpose because of its demerger.",
+  "nifty50": ["ADANIENT","ADANIPORTS","APOLLOHOSP","ASIANPAINT","AXISBANK","BAJAJ-AUTO","BAJFINANCE","BAJAJFINSV","BEL","BHARTIARTL","CIPLA","COALINDIA","DRREDDY","EICHERMOT","ETERNAL","GRASIM","HCLTECH","HDFCBANK","HDFCLIFE","HINDALCO","HINDUNILVR","ICICIBANK","INDIGO","INFY","ITC","JIOFIN","JSWSTEEL","KOTAKBANK","LT","M&M","MARUTI","NESTLEIND","NTPC","ONGC","POWERGRID","RELIANCE","SBILIFE","SBIN","SHRIRAMFIN","SUNPHARMA","TATACONSUM","TATASTEEL","TCS","TECHM","TITAN","TRENT","ULTRACEMCO","WIPRO"],
+  "banknifty": ["HDFCBANK","ICICIBANK","SBIN","KOTAKBANK","AXISBANK","INDUSINDBK","BANKBARODA","PNB","AUBANK","IDFCFIRSTB","FEDERALBNK","CANBK"]
+}

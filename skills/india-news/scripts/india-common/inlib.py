@@ -23,6 +23,7 @@ UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/124.0 Safari/537.36")
 
 DEFAULT_CONFIG = {
+    "slippage_per_unit": 0.0,      # assumed adverse premium per fill
     "rate": 0.06,                 # risk-free rate used in Black-Scholes (repo is about 6%)
     "div_yield": 0.0,
     "capital": 100000,            # Rs
@@ -82,7 +83,14 @@ def jsave(path, obj):
 
 def config():
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
-    user = jload(tpath("config.json"), {}) or {}
+    path = tpath("config.json")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            user = json.load(f)
+        if not isinstance(user, dict):
+            raise ValueError("invalid risk configuration")
+    else:
+        user = {}
     for k, v in user.items():
         if isinstance(v, dict) and isinstance(cfg.get(k), dict):
             cfg[k].update(v)
@@ -126,7 +134,9 @@ def rules_banner(today=None):
     msg = "Contract rules (lot sizes, expiry days) as of %s" % as_of
     if srcs:
         msg += ", from: " + "; ".join(srcs)
-    if age is not None and age > 30:
+    if age is not None and age < 0:
+        msg += ". POST-DATES analysis: historical contract rules need separate confirmation."
+    elif age is not None and age > 30:
         msg += ". STALE (%d days old): verify with the current NSE/BSE circular before relying on it." % age
     else:
         msg += ". The exchanges revise these: confirm before trading."
@@ -374,10 +384,9 @@ def yahoo_bars(symbol, interval="5m", rng="60d"):
         c = q["close"][i]
         if c is None:
             continue
-        o = q["open"][i] if q["open"][i] is not None else c
-        h = q["high"][i] if q["high"][i] is not None else c
-        l = q["low"][i] if q["low"][i] is not None else c
-        v = q["volume"][i] or 0
+        o, h, l, v = (q[k][i] for k in ("open", "high", "low", "volume"))
+        if any(x is None for x in (o, h, l, v)):
+            continue
         bars.append({"t": datetime.fromtimestamp(t, IST), "o": o, "h": h, "l": l, "c": c, "v": v})
     return bars
 
@@ -439,41 +448,6 @@ def table(rows, cols):
 
 
 def read_bars_csv(path, symbol, daily=False):
-    """Read user-provided OHLCV snapshot; never invent missing observations."""
-    bars = []
-    timestamps = set()
-    fields = {"symbol", "timestamp", "open", "high", "low", "close", "volume"}
-    with open(path, encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
-        if not fields.issubset(reader.fieldnames or []):
-            raise ValueError("CSV requires symbol,timestamp,open,high,low,close,volume")
-        for row in reader:
-            if row["symbol"].strip().upper() != symbol.upper():
-                continue
-            raw = row["timestamp"].strip()
-            if daily and len(raw) == 10:
-                t = datetime.combine(date.fromisoformat(raw), dtime(0), IST)
-            else:
-                t = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-                if t.tzinfo is None:
-                    raise ValueError("timestamps must include a timezone offset")
-                t = t.astimezone(IST)
-            if t in timestamps:
-                raise ValueError("duplicate timestamp for %s: %s" % (symbol, raw))
-            if not daily and (t.minute % 5 or t.second or t.microsecond):
-                raise ValueError("intraday timestamps must align to five-minute bars")
-            o, h, l, c, v = (float(row[k]) for k in ("open", "high", "low", "close", "volume"))
-            if not all(math.isfinite(x) for x in (o, h, l, c, v)):
-                raise ValueError("non-finite OHLCV")
-            if min(o, h, l, c) <= 0 or l > min(o, c) or h < max(o, c) or v < 0:
-                raise ValueError("invalid OHLCV")
-            timestamps.add(t)
-            bars.append({"t": t, "o": o, "h": h, "l": l, "c": c, "v": v})
-    if not bars:
-        raise ValueError("no CSV rows for %s" % symbol)
-    bars.sort(key=lambda b: b["t"])
-    if not daily:
-        for prev, nxt in zip(bars, bars[1:]):
-            if prev["t"].date() == nxt["t"].date() and nxt["t"] - prev["t"] != timedelta(minutes=5):
-                raise ValueError("missing five-minute bars inside a session; do not interpolate")
-    return bars
+    """Backward-compatible entry point for validated CSV or structured JSON."""
+    from dataio import read_candles
+    return read_candles(path, symbol, daily)

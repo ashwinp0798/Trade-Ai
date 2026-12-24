@@ -1,27 +1,12 @@
 {
-  "$schema": "https://www.schemastore.org/claude-code-plugin-manifest.json",
   "name": "india-trader-ai",
-  "displayName": "India Trader AI",
-  "version": "1.2.0",
-  "description": "NSE/BSE market analysis skills: scanner, news, options desk (ITM/ATM/OTM ladder, Greeks, OI, payoff), trade planner with PASS/BLOCK risk checks, and a Monte Carlo time machine. Analysis only: never places orders.",
+  "version": "1.3.0",
+  "description": "Indian market analysis, risk planning, historical option replay and simulation. No order placement.",
   "author": {
     "name": "Ashwin",
     "url": "https://github.com/ashwinp0798"
   },
   "homepage": "https://github.com/ashwinp0798/Trade-Ai",
   "repository": "https://github.com/ashwinp0798/Trade-Ai",
-  "license": "MIT",
-  "keywords": [
-    "india",
-    "nse",
-    "bse",
-    "nifty",
-    "banknifty",
-    "sensex",
-    "options",
-    "f&o",
-    "trading",
-    "risk"
-  ],
-  "icon": "./assets/icon.png"
+  "license": "MIT"
 }

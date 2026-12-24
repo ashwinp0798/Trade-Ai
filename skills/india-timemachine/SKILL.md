@@ -18,6 +18,14 @@ This skill includes its own executable and shared data. It does NOT run by itsel
 6. Check the exit code, stderr and output. Report actual output; never fill gaps from memory or claim execution if no tool ran. A nonzero exit or unavailable source is not a successful live result. Never bypass network policy.
 7. Offline: use --source synthetic with explicit --spot and --vol, only when the user accepts a hypothetical model. Never equate synthetic output with real history; for uploaded historical 5-minute OHLCV CSV use --source csv --bars-csv FILE.
 
+## v1.3.0 structured handoff and historical safety
+
+Use a new writable run directory (or a common TRADER_DIR) for this workflow. Never reuse stale output from a failed command. Call FYERS MCP in the host only if it is available and authorized; save its unmodified history response as JSON using the actual tool output. The Python scripts cannot call MCP tools. Run the bundled scripts/india-common/fyers_adapter.py with the captured file, output path, exact request symbol, interval and timezone-aware as-of. For options include expiry, kind and strike. Do not reconstruct absent rows or convert a quote into a candle. JSON envelope details are in scripts/india-common/data_format.md.
+
+Use --as-of ISO_TIMESTAMP --lot VERIFIED_LOT for historical simulations; prior-session training data only. For actual-candle replay supply --option-bars FILE --option-symbol SYMBOL --replay-until ISO_TIMESTAMP --risk-plan FILE and identical contract/entry/stop/target/lot. The risk plan must be from india-plan. OHLC fills are assumed, not actual execution; ambiguous bars use stop first. Without a plan this is hypothetical only.
+
+For unified analysis, execute Scanner -> News -> Options -> Risk Planner -> Historical Replay -> Final Report. Stop on missing required data; risk BLOCK is a valid result and actual executed P&L stays zero. Live and paper results are analysis only. If the host does not expose bundled scripts, stop and use the standalone skill ZIP instead. Verify the installed executable with --help and the diagnostic before performing analysis.
+
 ## Commands
 
 Replace YYYY-MM-DD with a verified contract expiry and example numbers with explicitly supplied or sourced inputs.

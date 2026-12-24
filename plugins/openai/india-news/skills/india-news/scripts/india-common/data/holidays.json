@@ -1,0 +1,5 @@
+{
+  "_note": "NSE/BSE weekday trading holidays. 2026 is from NSE circular NSE/FAOP/71777 (the dates that matter going forward). 2027 is EMPTY: add the dates when NSE publishes them, in trader/holidays.json as {\"2027\": [\"YYYY-MM-DD\", ...]}. Weekends are handled automatically.",
+  "2026": ["2026-01-15", "2026-01-26", "2026-03-03", "2026-05-28", "2026-06-26", "2026-09-14", "2026-10-02", "2026-10-20", "2026-11-10", "2026-11-24", "2026-12-25"],
+  "2027": []
+}

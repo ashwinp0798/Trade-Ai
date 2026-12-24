@@ -6,7 +6,8 @@ import os
 import sys
 from inlib import DATA, http_get, bs_price, instrument
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
+BUILD = "1.3.0-rc3"
 MODULES = {"india-scanner": "scan.py", "india-news": "news.py",
            "india-options": "options.py", "india-plan": "plan.py",
            "india-timemachine": "timemachine.py"}
@@ -18,6 +19,7 @@ def main():
     a = p.parse_args()
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     print("India Trader AI packaged engine " + VERSION)
+    print("Build: " + BUILD)
     ok = sys.version_info >= (3, 8)
     print("Python: %s (%s)" % ("PASS" if ok else "FAIL", sys.version.split()[0]))
     found = 0
