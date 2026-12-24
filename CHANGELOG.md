@@ -1,3 +1,20 @@
+## v1.3.0 RC6 — D1–D5 development candidate, 2026-12-24/25
+
+- Reject inconsistent explicit or inferred IV/entry model prices before simulation.
+- Theoretical Monte Carlo and underlying-path replay use idealized barrier fills for stop/target P&L and model close for flat exits; explicitly gross before charges and slippage. Actual option-candle replay is unchanged.
+- D2: validate requested lots per instrument against the effective dated instrument or cached stock-lot table. Reject mismatches and missing references unless the caller explicitly supplies a contract-specific override and source; preserve the exception in the plan. Workflow forwards only explicit opt-ins.
+- D3: enforce external state paths, reject relative/inside-code state and preserve prior historical outputs with an as-of run marker and exclusive writes; validate workflow output location and display the resolved state directory in diagnostics.
+- D4: distinguish Monte Carlo from option-candle replay, identify the mode-selecting flags and exact missing arguments before state writes. Clarify planner handoff, retain BLOCK and hypothetical replay semantics. Explicit conflicting model-only flags are refused.
+- D5: show the last completed candle start and end for all successfully evaluated symbols, even when no setups or ORB triggers are returned. Preserve a separate evaluated_bars audit in watchlist.json.
+- CI: descriptive functional checks, full platform regression checks and named package validation steps.
+- No risk configuration change; fresh hosted installation and functional testing remain pending.
+
+## v1.3.0 RC5 — packaging candidate, 2026-12-24
+
+- Generate complete OpenAI listing metadata for the full plugin and every individual module; validate mandatory non-blank text, supported category, capabilities, text limits and optional HTTPS links.
+- Expose the candidate version in manifest versions, OpenAI display names, plugin ZIP filenames, standalone collection names, versioned skill identities and diagnostics.
+- Preserve plugin IDs and trading behavior; no risk configuration changes. Hosted installation remains a separate acceptance test.
+
 ## v1.3.0 RC4 — development candidate, 2026-12-24
 
 - Saved-data scanner and option replay support 1/3/5/10/15/30/60-minute bars; daily/weekly/monthly scanner and session-aligned aggregation with incomplete-bucket exclusion.

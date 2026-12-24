@@ -1,6 +1,6 @@
 {
   "name": "india-plan",
-  "version": "1.3.0",
+  "version": "1.3.0-rc6",
   "description": "Long-option risk planning, cost estimates and position-size restrictions.",
   "author": {
     "name": "Ashwin",
@@ -11,7 +11,16 @@
   "license": "MIT",
   "skills": "./skills/",
   "interface": {
-    "displayName": "India Plan",
-    "shortDescription": "Long-option risk planning, cost estimates and position-size restrictions."
+    "displayName": "India Plan v1.3.0-rc6",
+    "shortDescription": "Options risk planning",
+    "longDescription": "Long-option risk planning, cost estimates and position-size restrictions. Analysis and paper workflows only; no real-money order placement.",
+    "developerName": "Ashwin",
+    "category": "Finance",
+    "capabilities": [
+      "Risk planning",
+      "Position sizing"
+    ],
+    "websiteURL": "https://github.com/ashwinp0798/Trade-Ai",
+    "supportURL": "https://github.com/ashwinp0798/Trade-Ai/issues"
   }
 }

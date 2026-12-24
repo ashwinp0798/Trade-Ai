@@ -1,4 +1,4 @@
-# Trade-Ai v1.3.0 — release candidate
+# Trade-Ai v1.3.0-rc6 — D1–D5 development candidate
 
 Indian market analysis toolkit for ChatGPT, Claude and local Python. Five skills:
 Scanner, News, Options, Plan, Time Machine. Analysis, simulation and paper workflows only;
@@ -28,10 +28,12 @@ python tools/validate_archives.py dist
 Edit only canonical scripts and SKILL.md, then regenerate and commit the generated trees.
 Do not edit generated plugin copies individually. No pip install required.
 The release workflow prepares downloadable CI artifacts; it does not publish a release.
+GitHub Actions shows six named functional checks plus the full regression and ZIP validation
+checks for Ubuntu/Python 3.12 and Windows/Python 3.8 and 3.12. Open each check for its named steps and detailed test results.
 
 ## Workflow
 Scanner -> News -> Options -> Risk Planner -> Historical Replay -> Final Report.
-Use isolated run directories to avoid stale state. No trade recommendation is inferred from missing data.
+Set absolute TRADER_DIR to a fresh external directory for each as-of run. Historical outputs are non-overwriting and bound to one as-of; no state inside installed code. Live state keeps its reviewed external config and ledger. No trade recommendation is inferred from missing data.
 Use `tools/workflow.py REQUEST.json --config CONFIG.json --output NEW_DIRECTORY`.
 Input details: [data format](scripts/india-common/data_format.md) and [examples](WORKFLOW.md).
 For hosts with FYERS MCP, use read-only market data tools, save actual tool output, then normalize it.
@@ -47,4 +49,4 @@ See [MIGRATION.md](MIGRATION.md), [CHANGELOG.md](CHANGELOG.md), and [KNOWN_LIMIT
 `/plugin marketplace add ashwinp0798/Trade-Ai`
 `/plugin install india-trader-ai@india-trader-marketplace`
 
-Use the reviewed development branch or a release tag, not the stable main branch, when testing the candidate.
+Use the reviewed development branch or a candidate tag when testing. Confirm the installed build is 1.3.0-rc6. Do not treat successful package tests as hosted installation approval.

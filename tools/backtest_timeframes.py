@@ -13,7 +13,7 @@ for module in ("india-common", "india-scanner", "india-plan"):
     sys.path.insert(0, str(ROOT/"scripts"/module))
 from dataio import (INTRADAY, bar_end, completed, read_json, read_candles,
                     resample_candles, normalize_candles, timestamp)
-from inlib import config, parse_hhmm, round_tick, is_trading_day
+from inlib import config, parse_hhmm, round_tick, is_trading_day, validate_state_path
 from scan import orb_status
 from plan import evaluate
 from option_replay import replay_option
@@ -89,7 +89,7 @@ def main():
     p.add_argument("request",type=Path); p.add_argument("output",type=Path)
     a=p.parse_args()
     result=run(read_json(a.request),a.request.resolve().parent)
-    a.output.write_text(json.dumps(result,indent=2,allow_nan=False)+"\n")
+    validate_state_path(a.output).write_text(json.dumps(result,indent=2,allow_nan=False)+"\n")
     print(json.dumps(result["counts"],sort_keys=True))
 
 if __name__=="__main__":

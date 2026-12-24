@@ -6,7 +6,7 @@ news, chain, lot, strike, stop, target. For replay add option_candles, option_sy
 All file paths are relative to the request file. For live/paper also supply day_state file with date,
 trades, realised and open (list of trade ids and risk amounts). The workflow analyzes saved snapshots,
 not a background live feed. Historical prior-risk ledger is optional and absent means isolated scenario.
-Strike, stop, target and historical lot must be provided by the caller, never automatically optimized.
+Strike, stop, target and historical lot must be provided by the caller, never automatically optimized. A lot mismatch (or missing reference) blocks at the risk planner. Only for a confirmed contract-specific exception, explicitly set `allow_lot_override: true` and a nonblank `lot_source` describing the source in the request. The planner records the exception as user-attested and applies the unchanged risk limits; do not set these fields automatically.
 
 Example request shape (illustrative placeholders, not actual market data):
 
@@ -30,8 +30,8 @@ Example request shape (illustrative placeholders, not actual market data):
 Values above are synthetic examples; replace with actual input and verified historical specifications.
 Run `python tools/workflow.py request.json --config risk-config.json --output run-001`.
 Output: run-001/report.json and individual structured stage files. A risk BLOCK sets executed_pnl=0.
-Approved replay uses modeled fills only; zero trade execution at broker.
-New run directory required; inspect status and stage exit codes, not just process exit code.
+Approved replay uses modeled fills only; zero trade execution at broker. The planner's risk_plan.json is only passed to option-candle replay (not Monte Carlo); direct Time Machine CLI replay requires both timestamps, exact option symbol, option candles and verified lot for non-BLOCK replay. A matching BLOCK can return zero without candles.
+New output directory outside installed code/source checkout required; inspect status and stage exit codes, not just process exit code. Each as-of run uses the same absolute TRADER_DIR and records .trade-ai-run.json; historical output files cannot overwrite prior results. Use a new directory for retries with the same output or a different as-of.
 Create a risk-config.json using keys from DEFAULT_CONFIG in scripts/india-common/inlib.py.
 Empty {} uses the bundled assumptions; review and explicitly set risk limits and historically appropriate charges.
 

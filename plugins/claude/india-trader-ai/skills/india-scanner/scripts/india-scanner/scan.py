@@ -8,9 +8,10 @@ import sys
 import time
 from datetime import datetime, time as dtime, timedelta
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "india-common"))
 from inlib import (DATA, fetch_fno_lots, instrument, jload, jsave, mean, now_ist, table,  # noqa: E402
-                   tpath, yahoo_bars, read_bars_csv)
+                   tpath, yahoo_bars, read_bars_csv, prepare_run)
 
 from dataio import as_of, completed, bar_end, symbol, read_candles, envelope, INTRADAY, CALENDAR, interval_delta
 
@@ -185,6 +186,7 @@ def orb_status(bars, at=None, minutes=15, interval="5m"):
 
 def cmd_universe(a):
     if a.name == "fno":
+        prepare_run()
         try:
             lots = fetch_fno_lots()
         except Exception as e:
@@ -217,11 +219,26 @@ def _each(symbols, fn, sleep):
     return rows, errors
 
 
+def bar_audit(s, bars, interval):
+    """Last completed candle actually available to the scanner, even without a signal."""
+    return {"symbol": s, "bar_asof": bars[-1]["t"].isoformat(),
+            "bar_end": bar_end(bars[-1], interval=interval).isoformat()}
+
+
+def print_bar_audit(evaluated):
+    for row in evaluated:
+        print("%s bar as of %s (completed at %s)" %
+              (row["symbol"], row["bar_asof"], row["bar_end"]))
+
+
 def cmd_daily(a):
     syms = load_universe(a.universe, a.symbols, a.file)
     at = as_of(a.as_of)
+    prepare_run(at if a.as_of else None)
     if (a.as_of or a.interval not in ("1d", "5m")) and not (a.bars_csv or a.bars_json):
         sys.exit("historical analysis requires saved candles")
+
+    evaluated = []
 
     def one(s):
         bars = read_candles(a.bars_csv or a.bars_json, s, interval=a.interval) if (a.bars_csv or a.bars_json) else yahoo_bars(to_yahoo(s), "1d", "6mo")
@@ -229,11 +246,13 @@ def cmd_daily(a):
         r = daily_setups(bars)
         if r is None:
             raise ValueError("insufficient interval bars (need 25)")
-        if not r or (not r[0] and not a.all):
+        audit = bar_audit(s, bars, a.interval)
+        evaluated.append(audit)
+        if not r[0] and not a.all:
             return None
         d = {"symbol": s, "setups": ",".join(r[0]) or "-", "n": len(r[0])}
         d.update(r[1])
-        d["bar_asof"] = bars[-1]["t"].isoformat()
+        d.update(audit)
         lv = d.get("levels") or {}
         d.update(side=lv.get("side", "-"), entry=lv.get("entry", "-"), stop=lv.get("stop", "-"),
                  target=lv.get("target", "-"))
@@ -242,7 +261,7 @@ def cmd_daily(a):
     rows, errors = _each(syms, one, 0 if (a.bars_csv or a.bars_json) else a.sleep)
     rows.sort(key=lambda r: (-r["n"], r["symbol"]))
     jsave(tpath("watchlist.json"), {"asof": at.isoformat(), "schema": "trade-ai/1", "mode": "historical" if a.as_of else "live", "kind": "daily", "interval": a.interval,
-                                    "items": rows, "unavailable": errors, "source": "json" if a.bars_json else "csv" if a.bars_csv else "yahoo"})
+                                    "items": rows, "evaluated_bars": evaluated, "unavailable": errors, "source": "json" if a.bars_json else "csv" if a.bars_csv else "yahoo"}, exclusive=bool(a.as_of))
     print("%d of %d symbols have a setup -> %s" % (sum(r["n"] > 0 for r in rows), len(syms), tpath("watchlist.json")))
     print(table(rows, [("symbol", "symbol", 12, "l"), ("setups", "setups", 28, "l"), ("structure", "structure", 9, "l"),
                        ("close", "close", 10, "r"), ("chg%", "chg_pct", 6, "r"), ("RSI", "rsi", 5, "r"),
@@ -251,8 +270,7 @@ def cmd_daily(a):
     print("DATA: " + ("SNAPSHOT/HISTORICAL structured JSON (not live)." if a.bars_json else
           "SNAPSHOT/HISTORICAL user-provided CSV (not live)." if a.bars_csv else
           "HISTORICAL daily bars from Yahoo Finance (unofficial, can lag or skip; last bar may be partial)."))
-    for row in rows:
-        print("%s bar as of %s" % (row["symbol"], row["bar_asof"]))
+    print_bar_audit(evaluated)
     print("Levels are ILLUSTRATIVE from the rule (entry = last close, stop = 1.5 x ATR14, target = 2R), not a "
           "recommendation. Structure: bullish/bearish/sideways from swing highs/lows and the 20/50-period averages.")
     print("Setups are leads to look at, not signals to act on.")
@@ -262,10 +280,13 @@ def cmd_orb(a):
     syms = load_universe(a.universe, a.symbols, a.file)
     at = datetime.strptime(a.at, "%H:%M").time() if a.at else None
     cutoff = as_of(a.as_of)
+    prepare_run(cutoff if a.as_of else None)
     if (a.as_of or a.interval not in ("1d", "5m")) and not (a.bars_csv or a.bars_json):
         sys.exit("historical analysis requires saved candles")
     if a.as_of and a.at:
         sys.exit("use --as-of instead of --at for historical analysis")
+
+    evaluated = []
 
     def one(s):
         bars = read_candles(a.bars_csv or a.bars_json, s, interval=a.interval) if (a.bars_csv or a.bars_json) else yahoo_bars(to_yahoo(s), "5m", "5d")
@@ -274,10 +295,17 @@ def cmd_orb(a):
             bars = [b for b in bars if b["t"].date() == cutoff.date()]
         if at and bars:
             bars = completed(bars, datetime.combine(bars[-1]["t"].date(), at, bars[-1]["t"].tzinfo), interval=a.interval)
+        # Match the exact current-session candles that orb_status evaluates.
+        if bars:
+            day = bars[-1]["t"].date()
+            bars = [b for b in bars if b["t"].date() == day
+                    and dtime(9, 15) <= b["t"].time() < dtime(15, 30)]
         r = orb_status(bars, None, a.minutes, a.interval)
         if not r:
             raise ValueError("no usable intraday bars")
-        r["bar_asof"] = bars[-1]["t"].isoformat()
+        audit = bar_audit(s, bars, a.interval)
+        evaluated.append(audit)
+        r.update(audit)
         if r["state"] == "waiting" and not a.all:
             return None
         r["symbol"] = s
@@ -290,7 +318,7 @@ def cmd_orb(a):
         r.setdefault("or_high", "-"); r.setdefault("or_low", "-")
         r.setdefault("stop", "-"); r.setdefault("target", "-")
     jsave(tpath("watchlist.json"), {"asof": cutoff.isoformat(), "schema": "trade-ai/1", "mode": "historical" if a.as_of else "live", "kind": "orb", "interval": a.interval, "opening_range_minutes": a.minutes,
-                                    "items": rows, "unavailable": errors, "source": "json" if a.bars_json else "csv" if a.bars_csv else "yahoo"})
+                                    "items": rows, "evaluated_bars": evaluated, "unavailable": errors, "source": "json" if a.bars_json else "csv" if a.bars_csv else "yahoo"}, exclusive=bool(a.as_of))
     print("%d triggers -> %s" % (sum(r["state"] in ("LONG trigger", "SHORT trigger") for r in rows), tpath("watchlist.json")))
     print(table(rows, [("symbol", "symbol", 12, "l"), ("state", "state", 14, "l"), ("OR high", "or_high", 9, "r"),
                        ("OR low", "or_low", 9, "r"), ("bar start", "time", 9, "r"), ("known at", "signal_time", 8, "r"), ("price", "price", 9, "r"),
@@ -298,8 +326,7 @@ def cmd_orb(a):
     print("DATA: " + ("SNAPSHOT/HISTORICAL structured JSON (not live)." if a.bars_json else
           "SNAPSHOT/HISTORICAL user-provided CSV (not live)." if a.bars_csv else
           "HISTORICAL/possibly delayed 5-minute bars from Yahoo Finance; confirm against your broker."))
-    for row in rows:
-        print("%s bar as of %s" % (row["symbol"], row["bar_asof"]))
+    print_bar_audit(evaluated)
     print("Stop = opening-range midpoint, target = 2R: illustrative, not a recommendation.")
     print("A SHORT trigger on an index/stock is a bearish read: this pack's planner only sizes BUYING "
           "calls/puts, so you'd look at puts for it.")

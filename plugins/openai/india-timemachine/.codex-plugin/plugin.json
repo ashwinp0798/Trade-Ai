@@ -1,6 +1,6 @@
 {
   "name": "india-timemachine",
-  "version": "1.3.0",
+  "version": "1.3.0-rc6",
   "description": "Historical option-candle replay and separate theoretical simulations.",
   "author": {
     "name": "Ashwin",
@@ -11,7 +11,16 @@
   "license": "MIT",
   "skills": "./skills/",
   "interface": {
-    "displayName": "India Timemachine",
-    "shortDescription": "Historical option-candle replay and separate theoretical simulations."
+    "displayName": "India Time Machine v1.3.0-rc6",
+    "shortDescription": "Historical replay and testing",
+    "longDescription": "Historical option-candle replay and separate theoretical simulations. Analysis and paper workflows only; no real-money order placement.",
+    "developerName": "Ashwin",
+    "category": "Finance",
+    "capabilities": [
+      "Historical option replay",
+      "Theoretical simulation"
+    ],
+    "websiteURL": "https://github.com/ashwinp0798/Trade-Ai",
+    "supportURL": "https://github.com/ashwinp0798/Trade-Ai/issues"
   }
 }

@@ -11,8 +11,9 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "india-common"))
-from inlib import IST, http_get, jload, jsave, now_ist, tpath, upcoming_expiries  # noqa: E402
+from inlib import IST, http_get, jload, jsave, now_ist, tpath, upcoming_expiries, prepare_run  # noqa: E402
 
 from dataio import as_of, envelope, load_envelope, timestamp
 
@@ -115,6 +116,7 @@ def main(argv=None):
         if urllib.parse.urlparse(url).scheme != "https":
             p.error("fallback RSS must be HTTPS")
 
+    prepare_run(at if a.as_of else None)
     state_path = tpath("state", "news_in.json")
     seen = set((jload(state_path, {}) or {}).get("seen", []))
     queries = [("MARKET", a.query)] + [(s.upper(), '%s stock NSE' % s) for s in (a.symbols or [])]
@@ -185,7 +187,7 @@ def main(argv=None):
         print("UNDATED (excluded from time-window analysis): " + "; ".join(unknown[:a.limit]))
     jsave(tpath("news.json"), envelope("news", "saved snapshot" if (a.rss_file or a.news_json) else "RSS",
                                       at, items=results, undated_count=len(unknown), failed_feeds=failed,
-                                      feed_sources=sources))
+                                      feed_sources=sources), exclusive=bool(a.as_of))
     exp = upcoming_expiries("NIFTY", frm=at.date(), n=1)[0]["date"]
     print("\nEvent calendar: next Nifty weekly expiry %s; Sensex weekly is Thursday; Bank Nifty is monthly only." % exp)
     print("DATA: %s; times are IST. Impact (HIGH/MEDIUM/LOW) " %

@@ -1,4 +1,4 @@
-name: Test and package
+name: Trade-Ai quality checks
 on:
   push:
     branches: ['main', 'develop/**']
@@ -7,7 +7,38 @@ on:
 permissions:
   contents: read
 jobs:
+  functional:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: Scanner | signal rules, timeframes and candle look-ahead
+            tests: test_all.Scanner test_all.NewScannerFeatures test_rc4.MultiTimeframe test_scanner_d5.ScannerD5
+          - check: News and options | timestamps, chain, Greeks and payoffs
+            tests: test_all.News test_all.NewNewsFeatures test_all.Chain test_all.Pricing test_all.Moneyness test_all.Scenarios test_rc4.PayoffValidation
+          - check: Risk planner | lot sizes, risk cap and position sizing
+            tests: test_all.Planner test_planner_d2.PlannerD2
+          - check: Time Machine | Monte Carlo P&L and option replay handoff
+            tests: test_all.Simulator test_timemachine_d1.TimeMachineD1 test_timemachine_d4.TimeMachineD4
+          - check: Data integrity and workflow | FYERS, state isolation and end-to-end
+            tests: test_all.Calendar test_all.DataIntegrity test_v130.Regression test_state_d3.StateD3 test_workflow_e2e.UnifiedWorkflow
+          - check: Plugin packaging | marketplace manifests and isolated skills
+            tests: test_plugin test_openai_manifest test_bundles
+    steps:
+      - name: Check out source and generated plugins
+        uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run named functional regression tests
+        env:
+          PYTHONPATH: tests
+        run: python -m unittest -v ${{ matrix.tests }}
   test:
+    name: Full regression and ZIP validation | ${{ matrix.os }} | Python ${{ matrix.python-version }}
     strategy:
       fail-fast: false
       matrix:
@@ -19,15 +50,22 @@ jobs:
             python-version: '3.8'
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Check out candidate source
+        uses: actions/checkout@v4
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python tools/build_skills.py --zip-dir dist
-      - run: git diff --exit-code
-      - run: python -m unittest discover -s tests -v
-      - run: python tools/validate_archives.py dist
-      - uses: actions/upload-artifact@v4
+      - name: Build ChatGPT, Claude and standalone skill ZIPs
+        run: python tools/build_skills.py --zip-dir dist
+      - name: Verify generated plugin source matches committed source
+        run: git diff --exit-code
+      - name: Run all automated engine and plugin regression tests
+        run: python -m unittest discover -s tests -v
+      - name: Validate every installable ZIP and manifest
+        run: python tools/validate_archives.py dist
+      - name: Upload verified installable packages
+        uses: actions/upload-artifact@v4
         with:
           name: trade-ai-packages-${{ matrix.os }}-${{ matrix.python-version }}
           path: dist/

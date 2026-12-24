@@ -4,10 +4,11 @@ import argparse
 import json
 import os
 import sys
-from inlib import DATA, http_get, bs_price, instrument
+sys.dont_write_bytecode = True
+from inlib import DATA, http_get, bs_price, instrument, tdir
 
 VERSION = "1.3.0"
-BUILD = "1.3.0-rc4"
+BUILD = "1.3.0-rc6"
 MODULES = {"india-scanner": "scan.py", "india-news": "news.py",
            "india-options": "options.py", "india-plan": "plan.py",
            "india-timemachine": "timemachine.py"}
@@ -41,10 +42,11 @@ def main():
             print("FAIL %s: %s" % (name, e))
             ok = False
     try:
+        print("State directory: " + tdir())
         assert instrument("NIFTY")["lot"] > 0
         assert bs_price(100, 100, .1, .06, 0, .2, "CE") > 0
         print("PASS shared engine calculation")
-    except (AssertionError, KeyError, TypeError) as e:
+    except (AssertionError, KeyError, TypeError, ValueError, OSError) as e:
         print("FAIL shared engine calculation: %s" % e)
         ok = False
     if a.network:

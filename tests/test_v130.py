@@ -172,7 +172,7 @@ class Regression(unittest.TestCase):
         p=self.write("underlying.json",candles(rows,AT))
         out=self.cli("india-timemachine","timemachine.py","--index","NIFTY","--kind","CE","--strike",25000,
                      "--expiry",EXP,"--spot",25000,"--entry",200,"--stop",150,"--target",300,
-                     "--iv",15,"--as-of",AT.isoformat(),"--lot",65,"--source","csv","--bars-json",p,
+                     "--as-of",AT.isoformat(),"--lot",65,"--source","csv","--bars-json",p,
                      "--sims",10)
         self.assertIn("insufficient diverse",out)
         self.assertIn("identical simulated outcomes",out)
